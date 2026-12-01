@@ -6,7 +6,7 @@
 
 <p align="center">
   Markdown notes in a plain folder, for Windows, Linux and Android. No account, no sync service, written in Rust.<br>
-  <a href="https://github.com/Anon5T4R/Local-Obsidian/releases/latest">Download</a> ·
+  <a href="https://github.com/Styx-Studios/Local-Notebook/releases/latest">Download</a> ·
   <a href="ROADMAP.md">Roadmap and status</a> ·
   <a href="#where-it-comes-from">Where it comes from</a> ·
   <a href="#how-it-is-made">How it is made</a>
@@ -58,7 +58,7 @@ picker. It has its own release file in the same Releases page.
 
 Windows 10/11 (x64): `.msi` installer or portable `.zip`. Linux (x86_64): `.AppImage`, `.deb`,
 `.rpm`, Arch package or `.tar.gz`. Android: `.apk`. All in
-[Releases](https://github.com/Anon5T4R/Local-Obsidian/releases). macOS is not published.
+[Releases](https://github.com/Styx-Studios/Local-Notebook/releases). macOS is not published.
 
 Each desktop file is signed with [minisign](https://jedisct1.github.io/minisign/), the same key as
 every Local app:
@@ -120,7 +120,7 @@ an egui interface.
 ## Build from source
 
 ```sh
-git clone https://github.com/Anon5T4R/Local-Obsidian
+git clone https://github.com/Styx-Studios/Local-Notebook
 cd Local-Obsidian
 cargo run --release -p localobsidian
 cargo xtask ci        # all local checks
