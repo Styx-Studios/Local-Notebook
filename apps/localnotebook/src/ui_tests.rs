@@ -2187,6 +2187,36 @@ fn the_gear_and_file_settings_open_settings_with_the_language_and_the_theme() {
     assert!(shell_state(&harness).1, "File > Settings… opens it too");
 }
 
+/// Settings opens with the startup update check on; unchecking it turns the preference off (the
+/// manual "Check for Updates…" in About stays).
+#[test]
+fn unchecking_the_startup_update_check_turns_it_off() {
+    use craft_icons::ThemeMode;
+    let mut harness = shell(ThemeMode::Light);
+    harness.get_by_label("Settings").click();
+    harness.run();
+    let checkbox = harness.get_by_role(egui::accesskit::Role::CheckBox);
+    assert_eq!(checkbox.accesskit_node().data().toggled(), Some(egui::accesskit::Toggled::True), "on by default");
+    assert_eq!(checkbox.accesskit_node().label().as_deref(), Some("Check for updates at startup"), "the checkbox is named by its label");
+    checkbox.click_accesskit();
+    harness.run();
+    assert_eq!(harness.get_by_role(egui::accesskit::Role::CheckBox).accesskit_node().data().toggled(), Some(egui::accesskit::Toggled::False));
+    assert!(
+        !harness.state().as_ref().expect("the app is built on the first frame").check_updates_at_startup(),
+        "the preference follows the checkbox"
+    );
+}
+
+/// The check at startup follows the Settings choice: on with the default preferences, off with the
+/// choice turned off. (Checked in isolation: running it for real starts a network request.)
+#[test]
+fn the_startup_update_check_follows_the_preference() {
+    let mut prefs = crate::prefs::Prefs::default();
+    assert!(crate::app::wants_the_startup_update_check(&prefs), "on by default");
+    prefs.check_updates_at_startup = false;
+    assert!(!crate::app::wants_the_startup_update_check(&prefs), "it would run with the choice off");
+}
+
 #[test]
 fn the_search_icon_and_ctrl_k_open_the_palette_and_run_a_command() {
     use craft_icons::ThemeMode;
