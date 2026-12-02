@@ -179,6 +179,7 @@ jobs:
         run: |
           mkdir -p out
           NAME="${GITHUB_REF_NAME:-manual}"
+          NAME="${NAME//\//-}"
           cp app/build/outputs/apk/release/app-release.apk "out/LocalNotebook-Android-${NAME}.apk"
 
       - uses: actions/upload-artifact@v7
@@ -202,7 +203,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          find . -type f ! -name 'SHA256SUMS.txt' -execdir sha256sum {} + | sort -k 2 > SHA256SUMS.txt
+          find . -type f ! -name 'SHA256SUMS.txt' -execdir sha256sum {} + | sed 's#^\([0-9a-f]*\) [ *]\./#\1  #' | sort -k 2 > SHA256SUMS.txt
       - name: Assina os assets (minisign)
         run: |
           set -euo pipefail
