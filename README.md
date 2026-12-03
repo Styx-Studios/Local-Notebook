@@ -70,8 +70,9 @@ minisign -Vm <file> -P RWTqN+hTTCFbDCGCA1cEJRLp2FSluxIUiJfqdoAYwkwNNVH5MTYH8qSN
 ## Network and privacy
 
 - Your notes never leave the folder you chose.
-- The desktop app looks for updates only when you ask (Help → About). On Android the update check is
-  off until you turn it on.
+- On start the desktop app asks GitHub whether a newer version exists, and installs it only if you accept
+  (Settings → "Check for updates at startup" turns that off; Help → Check for Updates… asks again). On
+  Android the update check is off until you turn it on.
 - AI does nothing until you add a provider and your own key (any OpenAI-compatible service, or a
   local server such as llama.cpp or Ollama). Only the note or text you send goes to it.
 - No account, analytics or crash reporting.
