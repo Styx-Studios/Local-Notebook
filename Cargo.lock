@@ -2843,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "localnotebook"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "chrono",
  "craft-ai-ui",
@@ -2877,7 +2877,7 @@ dependencies = [
 
 [[package]]
 name = "localnotebook-ai"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "local-ai",
  "log",
@@ -2886,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "localnotebook-convert"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "quick-xml 0.41.0",
  "zip",
@@ -2894,11 +2894,11 @@ dependencies = [
 
 [[package]]
 name = "localnotebook-editor"
-version = "1.11.0"
+version = "1.11.1"
 
 [[package]]
 name = "localnotebook-md"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "pulldown-cmark",
  "saphyr",
@@ -2906,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "localnotebook-pdf"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "craft-pdf",
  "epaint_default_fonts",
@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "localnotebook-review"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "chrono",
  "log",
@@ -2925,7 +2925,7 @@ dependencies = [
 
 [[package]]
 name = "localnotebook-vault"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "localnotebook-md",
  "log",
@@ -6441,7 +6441,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "serde_json",
 ]
