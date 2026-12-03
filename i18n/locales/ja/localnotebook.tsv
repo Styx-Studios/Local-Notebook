@@ -29,6 +29,7 @@
 	Last modified	更新日時
 	Refresh the vault	保管庫を再読み込み
 	Check for Updates…	アップデートを確認…
+	Check for updates at startup	起動時にアップデートを確認
 	About Local Notebook	Local Notebook について
 	Local Notebook	Local Notebook
 	A vault is a folder of Markdown notes: no database, no lock-in.	保管庫は Markdown ノートのフォルダです。データベースも囲い込みもありません。

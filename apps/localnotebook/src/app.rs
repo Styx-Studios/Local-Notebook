@@ -158,6 +158,12 @@ impl LocalApp {
         (self.prefs.theme, self.settings_open, self.palette.is_open())
     }
 
+    /// The startup update check as the Settings test reads it.
+    #[cfg(test)]
+    pub(crate) fn check_updates_at_startup(&self) -> bool {
+        self.prefs.check_updates_at_startup
+    }
+
     /// The windows of the narrow-window test, one by one, over a vault with notes.
     #[cfg(test)]
     pub(crate) fn open_window_for_test(&mut self, window: WindowForTest) {
@@ -1212,8 +1218,8 @@ impl LocalApp {
         self.about_open = open;
     }
 
-    /// Settings: the interface language and the theme (the suite keeps both here; the gear and File > Settings…
-    /// open it).
+    /// Settings: the interface language, the theme and whether the update check runs at startup (the
+    /// gear and File > Settings… open it).
     fn settings(&mut self, ui: &mut egui::Ui) {
         let mut open = self.settings_open;
         let mut mode = self.prefs.theme;
@@ -1232,6 +1238,8 @@ impl LocalApp {
                             ui.selectable_value(&mut mode, choice, tl!(choice.label()));
                         }
                     });
+                    ui.end_row();
+                    self.startup_update_check(ui);
                     ui.end_row();
                 });
             });
@@ -1262,6 +1270,15 @@ impl LocalApp {
                 ui.label(tl!("(following the system)"));
             }
         });
+    }
+
+    /// The startup update check row of Settings: the label, then the checkbox (two grid cells). Off,
+    /// the check at start does not run; "Check for Updates…" in About still does.
+    fn startup_update_check(&mut self, ui: &mut egui::Ui) {
+        let label = ui.label(tl!("Check for updates at startup"));
+        if ui.checkbox(&mut self.prefs.check_updates_at_startup, "").labelled_by(label.id).changed() {
+            self.remember();
+        }
     }
 
     /// The app-drawn title bar (GNOME on Wayland; see `craft-window`).
@@ -1627,6 +1644,11 @@ fn shortcut(ui: &mut egui::Ui, keys: &str, what: &str) {
     });
 }
 
+/// Whether the update check at startup runs: the Settings choice, on by default.
+pub(crate) fn wants_the_startup_update_check(prefs: &Prefs) -> bool {
+    prefs.check_updates_at_startup
+}
+
 impl eframe::App for LocalApp {
     /// Work that is not drawing: restoring the last vault, the update check, the pickers' answers,
     /// the autosave, and the shortcuts.
@@ -1653,7 +1675,12 @@ impl LocalApp {
             self.open_vault(path);
             wake = true;
         }
-        self.updater.check_at_start(ctx);
+        // The check at startup, only when the person did not turn it off in Settings (the manual
+        // "Check for Updates…" stays). The decision is a function of its own because running it for
+        // real starts a network request, which a test does not do.
+        if wants_the_startup_update_check(&self.prefs) {
+            self.updater.check_at_start(ctx);
+        }
         self.updater.tick(ctx);
 
         for pick in self.pickers.take() {

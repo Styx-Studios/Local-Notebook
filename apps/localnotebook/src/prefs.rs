@@ -1,5 +1,5 @@
 //! The settings the app remembers between runs: the last vault, the sidebar order, whether the
-//! reading view was open, and the interface language.
+//! reading view was open, whether the update check runs at startup, and the interface language.
 //!
 //! One small JSON file in the platform's config folder (`%APPDATA%\LocalNotebook` on Windows,
 //! `~/Library/Application Support/LocalNotebook` on macOS, `$XDG_CONFIG_HOME/localnotebook`
@@ -43,6 +43,9 @@ pub struct Prefs {
     /// The interface theme (the suite's Automatic/Light/Dark): `system` (follow the OS, the default), `light` or
     /// `dark`. A value this build does not know follows the system.
     pub theme: ThemeMode,
+    /// Check for a new release when the app opens, on by default: the updater's card appears when
+    /// there is one. Off, that check does not run; "Check for Updates…" in About still does.
+    pub check_updates_at_startup: bool,
 }
 
 impl Default for Prefs {
@@ -58,6 +61,7 @@ impl Default for Prefs {
             zoom: 1.0,
             language: crate::i18n::AUTO.to_string(),
             theme: ThemeMode::default(),
+            check_updates_at_startup: true,
         }
     }
 }
@@ -115,6 +119,7 @@ impl Prefs {
         if let Some(language) = value.get("language").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
             prefs.language = language.to_string();
         }
+        prefs.check_updates_at_startup = value.get("check_updates_at_startup").and_then(|v| v.as_bool()).unwrap_or(true);
         prefs
     }
 
@@ -134,6 +139,7 @@ impl Prefs {
             "zoom": self.zoom,
             "language": self.language,
             "theme": self.theme.id(),
+            "check_updates_at_startup": self.check_updates_at_startup,
         })
     }
 }
@@ -188,9 +194,26 @@ mod tests {
             zoom: 1.2,
             language: "pt-br".to_string(),
             theme: ThemeMode::Light,
+            check_updates_at_startup: false,
         };
         let again = Prefs::from_json(&prefs.to_json());
         assert_eq!(again, prefs);
+    }
+
+    /// A settings file from before the choice (no such field) opens checking.
+    #[test]
+    fn a_file_without_the_update_check_opens_checking() {
+        let prefs = Prefs::from_json(&serde_json::json!({ "language": "es", "theme": "dark" }));
+        assert!(prefs.check_updates_at_startup);
+    }
+
+    #[test]
+    fn the_update_check_choice_survives_a_round_trip() {
+        let mut prefs = Prefs::default();
+        assert!(prefs.check_updates_at_startup, "on by default");
+        prefs.check_updates_at_startup = false;
+        let again = Prefs::from_json(&prefs.to_json());
+        assert!(!again.check_updates_at_startup);
     }
 
     #[test]
