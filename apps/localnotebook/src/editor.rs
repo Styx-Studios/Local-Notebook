@@ -106,7 +106,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut VaultState, images: &mut Images) -> E
     // and would have eaten the two arrows the same way.
     let from_pane = match state.view {
         ViewMode::Edit => editor_pane(ui, state),
-        ViewMode::Read => reading_pane(ui, state, images),
+        ViewMode::Read => {
+            // No source on screen, no caret: the chat's insert goes to the end of the note.
+            state.selection = None;
+            reading_pane(ui, state, images)
+        }
         ViewMode::Split => {
             // A draggable divider, the width the user left it at. `default_size` only sizes the
             // first frame; after that egui remembers what the drag chose, so the panel is asked what
@@ -292,6 +296,10 @@ fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
         crate::editor_keys::place_caret(ui, &state.buffer, editor_id, at);
         state.view = ViewMode::Edit;
     }
+    // An edit made from outside (the chat's insert) says where the caret goes after it.
+    if let Some(selection) = state.pending_selection.take() {
+        crate::editor_keys::place_selection(ui, &state.buffer, editor_id, selection.clamped(&state.buffer));
+    }
 
     let mut caret_rect = None;
     // The source fills the pane: a box sized by `desired_rows` alone stopped a third of the way
@@ -327,6 +335,8 @@ fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
     if changed {
         state.touch();
     }
+    // Where the caret is, for the chat's insert (drawn in its own panel, it cannot ask the widget).
+    state.selection = crate::editor_keys::selection(ui, &state.buffer, editor_id);
 
     // The popups: what the caret is typing now, drawn under it. A popup dismissed with `Escape` at
     // this same caret stays closed; moving or typing is what brings it back.

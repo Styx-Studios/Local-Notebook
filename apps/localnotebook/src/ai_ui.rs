@@ -80,10 +80,11 @@ impl Chat {
     /// Draws the panel beside the note.
     pub fn ui(&mut self, ui: &mut egui::Ui, state: &mut VaultState) {
         // The app's side of the contract: what the panel is, and what goes as context.
-        self.panel.set_system(system_prompt());
+        self.panel.set_system(SYSTEM_PROMPT);
         self.panel.set_context(self.context_of(state));
         let model = self.model().to_string();
-        let labels = chat_labels(&model, self.ready());
+        let replaces = state.selection.is_some_and(|selection| !selection.is_empty());
+        let labels = chat_labels(&model, self.ready(), replaces);
         let strip_action = self.strip.show(ui, ui::StripLabels { stop: tl!("Stop"), dismiss: tl!("Close") });
         if strip_action == ui::StripAction::Stop {
             self.stop();
@@ -95,7 +96,10 @@ impl Chat {
             ui::ChatAction::Stop => self.stop(),
             ui::ChatAction::Clear => self.panel.clear(),
             ui::ChatAction::Insert => {
-                self.insert_answer(state);
+                state.message = Some(match self.insert_answer(state) {
+                    Ok(()) => tl!("Answer inserted into the note.").to_string(),
+                    Err(error) => error,
+                });
             }
             ui::ChatAction::Settings => self.settings_open = true,
             ui::ChatAction::Close => self.close(),
@@ -172,22 +176,31 @@ impl Chat {
         self.open = false;
     }
 
-    /// Writes the last answer into the open note, at its end, and leaves the note in the editor.
-    pub fn insert_answer(&mut self, state: &mut VaultState) -> bool {
-        let Some(answer) = self.panel.last_answer().map(str::to_string) else { return false };
-        if state.active.is_none() || answer.trim().is_empty() {
-            return false;
+    /// Writes the last answer into the open note, in one edit: over the source's selection, at its
+    /// caret, or at the end of the note when the source is not on screen. Why it failed, if it did.
+    pub fn insert_answer(&mut self, state: &mut VaultState) -> Result<(), String> {
+        let answer = self
+            .panel
+            .last_answer()
+            .map(str::trim)
+            .filter(|answer| !answer.is_empty())
+            .ok_or_else(|| tl!("There is no answer to insert.").to_string())?
+            .to_string();
+        if state.active.is_none() {
+            return Err(tl!("Open a note first").to_string());
         }
-        let mut text = state.buffer.clone();
-        if !text.ends_with('\n') {
-            text.push('\n');
+        let edit = match state.selection {
+            Some(selection) => put_at(&state.buffer, selection.clamped(&state.buffer), &answer),
+            None => append(&state.buffer, &answer),
+        };
+        state.replace_buffer(edit.text);
+        state.selection = Some(edit.selection);
+        state.pending_selection = Some(edit.selection);
+        // The reading view alone has no source: show both, so the inserted text is seen as written.
+        if state.view == crate::vault_state::ViewMode::Read {
+            state.view = crate::vault_state::ViewMode::Split;
         }
-        text.push('\n');
-        text.push_str(answer.trim());
-        text.push('\n');
-        state.replace_buffer(text);
-        state.view = crate::vault_state::ViewMode::Split;
-        true
+        Ok(())
     }
 
     /// The panel itself, for the app's tests (the crate owns the transcript).
@@ -196,7 +209,6 @@ impl Chat {
         &mut self.panel
     }
 
-    /// The connections form: the suite's dialog, with this app's store and keychain behind it.
     /// The connections form: the suite's dialog, with this app's store and keychain behind it.
     pub fn settings(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
         if !self.settings_open {
@@ -284,14 +296,54 @@ fn presets() -> Vec<ui::Preset> {
         .collect()
 }
 
-/// The app's system prompt: the vocabulary of this app, and how the answer must look.
-fn system_prompt() -> String {
-    tl!("You are a writing assistant inside a Markdown notes app. Answer in the language of the question, in plain Markdown, without preamble.")
-        .to_string()
+/// The answer put over `selection` (a caret when it is empty). An answer of more than one line is
+/// Markdown blocks, so it gets lines of its own: a line break before it when the caret is inside a
+/// line, and after it when text follows on the same line. The caret ends after the answer.
+fn put_at(buffer: &str, selection: localnotebook_editor::Selection, answer: &str) -> localnotebook_editor::Edit {
+    let (before, after) = (&buffer[..selection.start], &buffer[selection.end..]);
+    let blocks = answer.contains('\n');
+    let lead = if blocks && !before.is_empty() && !before.ends_with('\n') { "\n" } else { "" };
+    let tail = if blocks && !after.is_empty() && !after.starts_with('\n') { "\n" } else { "" };
+    let mut text = String::with_capacity(buffer.len() + answer.len() + 2);
+    text.push_str(before);
+    text.push_str(lead);
+    text.push_str(answer);
+    let caret = text.len();
+    text.push_str(tail);
+    text.push_str(after);
+    localnotebook_editor::Edit { text, selection: localnotebook_editor::Selection::caret(caret) }
 }
 
+/// The answer as a new paragraph at the end of the note.
+fn append(buffer: &str, answer: &str) -> localnotebook_editor::Edit {
+    let mut text = buffer.to_string();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(answer);
+    let caret = text.len();
+    text.push('\n');
+    localnotebook_editor::Edit { text, selection: localnotebook_editor::Selection::caret(caret) }
+}
+
+/// The system prompt: the same for every turn of the conversation (model-facing text, not UI).
+const SYSTEM_PROMPT: &str = "You are a writing assistant inside a Markdown notes app: the note is a \
+     Markdown file in an editor, not a chat window. Answer in the language of the user's message. \
+     The user can put your last answer into the note with one click, at the cursor or over the \
+     selection, exactly as you wrote it. So when the user asks for text for the note, answer with \
+     just that text, in Markdown (# headings, **bold**, *italic*, - lists, - [ ] tasks, | tables |, \
+     [[wikilinks]]), without a code block around it and without remarks before or after it: no \
+     preamble, and never tell the user to copy or paste it. You cannot edit the note yourself; never \
+     claim to have changed it.";
+
 /// The panel's words, in the app's language.
-fn chat_labels<'a>(model: &'a str, ready: bool) -> ui::ChatLabels<'a> {
+///
+/// The insert button says what it will do: replace the selection, or insert at the cursor (the end
+/// of the note when the source is not on screen).
+fn chat_labels<'a>(model: &'a str, ready: bool, replaces: bool) -> ui::ChatLabels<'a> {
     ui::ChatLabels {
         title: tl!("AI"),
         not_configured: tl!("not configured"),
@@ -301,7 +353,7 @@ fn chat_labels<'a>(model: &'a str, ready: bool) -> ui::ChatLabels<'a> {
         close: tl!("Close"),
         send: tl!("Send"),
         stop: tl!("Stop"),
-        insert: tl!("Insert into the note"),
+        insert: if replaces { tl!("Replace selection") } else { tl!("Insert at cursor") },
         retry: tl!("Retry"),
         dismiss: tl!("Close"),
         empty: tl!("Ask about this note, or about anything."),
@@ -362,19 +414,47 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_is_written_at_the_end_of_the_note() {
+    fn without_a_caret_the_answer_is_written_at_the_end_of_the_note() {
         let root = scratch("insert", &[("Nota.md", "# Nota\n\ncorpo\n")]);
         let mut state = VaultState::default();
         state.open(root.clone()).expect("open the vault");
         state.open_note(&root.join("Nota.md"));
+        state.view = crate::vault_state::ViewMode::Read;
         let mut chat = Chat::default();
         chat.panel.push_answer("resposta da IA");
-        assert!(chat.insert_answer(&mut state));
-        assert!(state.buffer.ends_with("resposta da IA\n"), "{:?}", state.buffer);
-        assert_eq!(state.view, crate::vault_state::ViewMode::Split);
-        // And the file follows the buffer once it is saved.
-        assert!(chat.insert_answer(&mut state), "a second insert appends again");
+        assert_eq!(chat.insert_answer(&mut state), Ok(()));
+        assert_eq!(state.buffer, "# Nota\n\ncorpo\n\nresposta da IA\n");
+        assert_eq!(state.view, crate::vault_state::ViewMode::Split, "the reading view alone shows the source too");
+        assert!(state.dirty, "the note is edited, and saved like any edit");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_answer_replaces_the_selection_and_the_caret_ends_after_it() {
+        let root = scratch("replace", &[("Nota.md", "Hello OLD world\n")]);
+        let mut state = VaultState::default();
+        state.open(root.clone()).expect("open the vault");
+        state.open_note(&root.join("Nota.md"));
+        state.selection = Some(localnotebook_editor::Selection::new(6, 9));
+        let mut chat = Chat::default();
+        chat.panel.push_answer("  **new**  ");
+        assert_eq!(chat.insert_answer(&mut state), Ok(()));
+        assert_eq!(state.buffer, "Hello **new** world\n");
+        assert_eq!(state.pending_selection, Some(localnotebook_editor::Selection::caret(13)));
+        assert_eq!(state.view, crate::vault_state::ViewMode::Edit, "the source stays as it was");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn blocks_at_a_caret_inside_a_line_get_lines_of_their_own() {
+        let edit = put_at("ab", localnotebook_editor::Selection::caret(1), "# T\n\n- x");
+        assert_eq!(edit.text, "a\n# T\n\n- x\nb");
+        assert_eq!(edit.selection, localnotebook_editor::Selection::caret(10));
+        // At a line start, nothing is added; a single line goes in as typed.
+        assert_eq!(put_at("a\nb", localnotebook_editor::Selection::caret(2), "# T\n- x").text, "a\n# T\n- x\nb");
+        assert_eq!(put_at("ab", localnotebook_editor::Selection::caret(1), "**x**").text, "a**x**b");
+        // A selection at a char boundary past the ASCII range is sliced safely.
+        assert_eq!(put_at("çã", localnotebook_editor::Selection::new(0, 2), "c").text, "cã");
     }
 
     #[test]
@@ -383,9 +463,18 @@ mod tests {
         let mut state = VaultState::default();
         state.open(root.clone()).expect("open the vault");
         let mut chat = Chat::default();
+        assert!(chat.insert_answer(&mut state).is_err(), "no answer yet");
         chat.panel.push_answer("resposta");
-        assert!(!chat.insert_answer(&mut state), "no note open, nowhere to write");
+        assert!(chat.insert_answer(&mut state).is_err(), "no note open, nowhere to write");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The prompt says where the answer goes, and asks for just the text, without preamble.
+    #[test]
+    fn the_system_prompt_says_the_answer_goes_into_a_markdown_note() {
+        assert!(SYSTEM_PROMPT.contains("Markdown notes app"));
+        assert!(SYSTEM_PROMPT.contains("at the cursor or over the selection"));
+        assert!(SYSTEM_PROMPT.contains("no preamble"));
     }
 
     #[test]

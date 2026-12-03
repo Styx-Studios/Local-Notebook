@@ -106,6 +106,12 @@ pub struct VaultState {
     pub pending_section: Option<String>,
     /// The line a search result asked for: the editor puts the caret there, then clears it.
     pub pending_line: Option<usize>,
+    /// The source's caret or selection, in bytes, as of the last frame the source was drawn: where
+    /// the chat's answer goes. `None` while the source is not on screen.
+    pub selection: Option<localnotebook_editor::Selection>,
+    /// The caret or selection an edit made from outside the source (the chat's insert) left: the
+    /// editor puts it on the widget, then clears it.
+    pub pending_selection: Option<localnotebook_editor::Selection>,
     /// The `[[wikilink` being typed, when the popup is open.
     pub completion: Option<crate::completions::Completion>,
     /// The `/command` being typed, when the popup is open.
@@ -159,6 +165,8 @@ impl Default for VaultState {
             properties: Vec::new(),
             pending_section: None,
             pending_line: None,
+            selection: None,
+            pending_selection: None,
             completion: None,
             slash: None,
             popup_dismissed: None,
@@ -314,6 +322,8 @@ impl VaultState {
                 self.completion = None;
                 self.slash = None;
                 self.popup_dismissed = None;
+                self.selection = None;
+                self.pending_selection = None;
                 true
             }
             Err(error) => {

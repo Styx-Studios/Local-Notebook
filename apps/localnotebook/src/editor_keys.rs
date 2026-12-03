@@ -126,6 +126,14 @@ pub fn place_selection(ui: &egui::Ui, buffer: &str, id: egui::Id, selection: Sel
     set_selection(ui, buffer, id, selection);
 }
 
+/// The widget's caret or selection, in bytes, or `None` when the widget has none yet (never
+/// focused): what the chat's insert reads to put the answer where the user left the caret.
+pub fn selection(ui: &egui::Ui, buffer: &str, id: egui::Id) -> Option<Selection> {
+    let range = TextEditState::load(ui.ctx(), id)?.cursor.char_range()?;
+    let sorted = range.as_sorted_char_range();
+    Some(Selection::new(editor::char_to_byte(buffer, usize::from(sorted.start)), editor::char_to_byte(buffer, usize::from(sorted.end))))
+}
+
 /// The caret's byte offset.
 pub fn caret_byte(ui: &egui::Ui, buffer: &str, id: egui::Id) -> usize {
     selection_of(ui, buffer, id).end

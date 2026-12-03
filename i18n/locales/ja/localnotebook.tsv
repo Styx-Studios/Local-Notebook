@@ -244,7 +244,6 @@
 	Ask about this note...	このノートについて聞く...
 	configure the connection first	先に接続を設定してください
 	Send	送信
-	You are a writing assistant inside a Markdown notes app. Answer in the language of the question, in plain Markdown, without preamble.	Markdown ノートアプリ内の執筆アシスタントです。質問の言語で、前置きなしの Markdown で答えてください。
 	the note	ノート
 	Retry	再試行
 	to the end	最後まで
@@ -252,7 +251,10 @@
 	 (cut from {count})	（{count} 文字から切り詰め）
 	 · {count} turns	 · {count} ターン
 	Not connected to a model - configure it in AI > Connection.	モデルに接続していません - AI > 接続. で設定してください
-	Insert into the note	ノートに挿入
+	There is no answer to insert.	挿入する回答がありません。
+	Answer inserted into the note.	回答をノートに挿入しました。
+	Replace selection	選択範囲を置換
+	Insert at cursor	カーソル位置に挿入
 	Provider	プロバイダー
 	Base URL	ベース URL
 	Ollama and llama-server are a base URL and a model.	Ollama と llama-server はベース URL とモデルだけです。

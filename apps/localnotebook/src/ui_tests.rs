@@ -1212,9 +1212,45 @@ fn the_chat_panel_shows_the_suite_panel() {
 
     harness.get_by_label("AI");
     harness.get_by_label("Send");
-    harness.get_by_label("Insert into the note");
+    harness.get_by_label("Insert at cursor");
     harness.get_by_label_contains("Resposta da IA");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_chat_answer_replaces_the_selection_of_the_source_and_undo_takes_it_back_in_one_step() {
+    // The insert button used to append the answer to the end of the note, whatever the caret. Now
+    // it goes where the user left the caret, over the selection, and Ctrl+Z undoes it at once.
+    let scratch = Scratch::new("chat-insert", &[("Nota.md", "Hello OLD world\n")]);
+    let mut state = VaultState::default();
+    state.open(scratch.0.clone()).expect("open the vault");
+    state.open_note(&scratch.0.join("Nota.md"));
+    let mut chat = crate::ai_ui::Chat::default();
+    chat.open = true;
+    chat.panel_mut().push_answer("## New\n\n- **one**");
+    let mut harness = Harness::builder().with_size(egui::vec2(1000.0, 600.0)).build_ui_state(
+        |ui, (chat, state, images): &mut (crate::ai_ui::Chat, VaultState, crate::images::Images)| {
+            egui::Panel::right("ai-chat").default_size(340.0).show(ui, |ui| chat.ui(ui, state));
+            crate::editor::show(ui, state, images);
+        },
+        (chat, state, crate::images::Images::default()),
+    );
+    harness.run_steps(2);
+    // The user selects "OLD" in the source (the editor puts a selection on the widget the same way
+    // a search result puts the caret), and the edit settles into the widget's undo history.
+    harness.get_by_label("Note source").focus();
+    harness.state_mut().1.pending_selection = Some(localnotebook_editor::Selection::new(6, 9));
+    harness.run_steps(8);
+    harness.get_by_label("Replace selection").click();
+    harness.run_steps(8);
+    assert_eq!(harness.state().1.buffer, "Hello \n## New\n\n- **one**\n world\n");
+    assert!(harness.state().1.dirty);
+    // Back in the source: one Ctrl+Z, and the note is as it was.
+    harness.get_by_label("Note source").focus();
+    harness.run_steps(2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(harness.state().1.buffer, "Hello OLD world\n", "one undo step takes the whole answer back");
 }
 
 #[test]

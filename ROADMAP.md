@@ -41,7 +41,10 @@ list what changed in each version.
   of a document) shows it in the file manager. They still are not notes: search, wikilinks and backlinks do not see
   them.
 - **AI** (`AI → Chat about the note`): chat panel that sends the open note as context and receives the answer in
-  chunks (SSE), with `Send`, `Stop`, `Insert into note` and `Clear`. The connection (`AI → Connection…`) accepts
+  chunks (SSE), with `Send`, `Stop`, `Clear` and a button that puts the last answer into the note as Markdown, in
+  one undo step: `Replace selection` over the source's selection, `Insert at cursor` at its caret (the end of the
+  note when only the reading view is open). The prompt tells the model its answer goes into a Markdown note, so a
+  request for text gets just the text, with no preamble. The connection (`AI → Connection…`) accepts
   any provider compatible with the OpenAI API — Ollama and llama-server are a base URL and a model —, fetches the
   provider's model list, and stores the key **in the system keychain**, never in a file. Without a connection, the
   panel says what is missing. It is the suite's shared `local-ai`, with no server of ours in the path: nothing
