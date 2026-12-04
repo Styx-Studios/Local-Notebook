@@ -8,7 +8,9 @@ use super::{
     index::{ByteIndex, ByteRange, ByteRangeExt as _, CharIndex},
 };
 use crate::{Color32, FontId, Mesh, Stroke, text::FontsView};
-use emath::{Align, GuiRounding as _, NumExt as _, OrderedFloat, Pos2, Rangef, Rect, Vec2, pos2, vec2};
+use emath::{
+    Align, GuiRounding as _, NumExt as _, OrderedFloat, Pos2, Rangef, Rect, Vec2, pos2, vec2,
+};
 pub use font_types::Tag;
 use smallvec::SmallVec;
 
@@ -156,9 +158,16 @@ impl LayoutJob {
     #[inline]
     pub fn simple(text: String, font_id: FontId, color: Color32, wrap_width: f32) -> Self {
         Self {
-            sections: vec![LayoutSection { leading_space: 0.0, byte_range: ByteRange::full(&text), format: TextFormat::simple(font_id, color) }],
+            sections: vec![LayoutSection {
+                leading_space: 0.0,
+                byte_range: ByteRange::full(&text),
+                format: TextFormat::simple(font_id, color),
+            }],
             text,
-            wrap: TextWrapping { max_width: wrap_width, ..Default::default() },
+            wrap: TextWrapping {
+                max_width: wrap_width,
+                ..Default::default()
+            },
             break_on_newline: true,
             ..Default::default()
         }
@@ -168,7 +177,11 @@ impl LayoutJob {
     #[inline]
     pub fn simple_format(text: String, format: TextFormat) -> Self {
         Self {
-            sections: vec![LayoutSection { leading_space: 0.0, byte_range: ByteRange::full(&text), format }],
+            sections: vec![LayoutSection {
+                leading_space: 0.0,
+                byte_range: ByteRange::full(&text),
+                format,
+            }],
             text,
             break_on_newline: true,
             ..Default::default()
@@ -179,7 +192,11 @@ impl LayoutJob {
     #[inline]
     pub fn simple_singleline(text: String, font_id: FontId, color: Color32) -> Self {
         Self {
-            sections: vec![LayoutSection { leading_space: 0.0, byte_range: ByteRange::full(&text), format: TextFormat::simple(font_id, color) }],
+            sections: vec![LayoutSection {
+                leading_space: 0.0,
+                byte_range: ByteRange::full(&text),
+                format: TextFormat::simple(font_id, color),
+            }],
             text,
             wrap: Default::default(),
             break_on_newline: false,
@@ -190,7 +207,11 @@ impl LayoutJob {
     #[inline]
     pub fn single_section(text: String, format: TextFormat) -> Self {
         Self {
-            sections: vec![LayoutSection { leading_space: 0.0, byte_range: ByteRange::full(&text), format }],
+            sections: vec![LayoutSection {
+                leading_space: 0.0,
+                byte_range: ByteRange::full(&text),
+                format,
+            }],
             text,
             wrap: Default::default(),
             break_on_newline: true,
@@ -224,7 +245,11 @@ impl LayoutJob {
             return;
         }
 
-        self.sections.push(LayoutSection { leading_space, byte_range, format });
+        self.sections.push(LayoutSection {
+            leading_space,
+            byte_range,
+            format,
+        });
     }
 
     /// The [`TextFormat`] of the section containing the character starting at the given byte index.
@@ -236,7 +261,9 @@ impl LayoutJob {
     pub fn format_at_byte(&self, byte_idx: ByteIndex) -> &TextFormat {
         self.debug_sanity_check();
         let last = self.sections.last().expect("LayoutJob has no sections");
-        let idx = self.sections.partition_point(|section| section.byte_range.end <= byte_idx);
+        let idx = self
+            .sections
+            .partition_point(|section| section.byte_range.end <= byte_idx);
         let section = self.sections.get(idx).unwrap_or(last);
         &section.format
     }
@@ -250,11 +277,23 @@ impl LayoutJob {
         #[cfg(debug_assertions)]
         {
             if self.sections.is_empty() {
-                assert!(self.text.is_empty(), "LayoutJob has text but no sections: {:?}", self.text);
+                assert!(
+                    self.text.is_empty(),
+                    "LayoutJob has text but no sections: {:?}",
+                    self.text
+                );
                 return;
             }
 
-            assert_eq!(self.sections.first().expect("checked above").byte_range.start, ByteIndex::ZERO, "First LayoutSection must start at byte 0");
+            assert_eq!(
+                self.sections
+                    .first()
+                    .expect("checked above")
+                    .byte_range
+                    .start,
+                ByteIndex::ZERO,
+                "First LayoutSection must start at byte 0"
+            );
             assert_eq!(
                 self.sections.last().expect("checked above").byte_range.end,
                 ByteIndex(self.text.len()),
@@ -266,7 +305,10 @@ impl LayoutJob {
                 assert!(start <= end, "LayoutSection has a reversed byte_range");
             }
             for (prev, next) in core::iter::zip(&self.sections, self.sections.iter().skip(1)) {
-                assert_eq!(prev.byte_range.end, next.byte_range.start, "LayoutSections must be ordered with no gaps and no overlaps");
+                assert_eq!(
+                    prev.byte_range.end, next.byte_range.start,
+                    "LayoutSections must be ordered with no gaps and no overlaps"
+                );
             }
         }
     }
@@ -379,7 +421,11 @@ pub struct LayoutSection {
 impl core::hash::Hash for LayoutSection {
     #[inline]
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        let Self { leading_space, byte_range, format } = self;
+        let Self {
+            leading_space,
+            byte_range,
+            format,
+        } = self;
         OrderedFloat(*leading_space).hash(state);
         byte_range.hash(state);
         format.hash(state);
@@ -572,8 +618,19 @@ impl Default for TextFormat {
 impl core::hash::Hash for TextFormat {
     #[inline]
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        let Self { font_id, extra_letter_spacing, line_height, color, background, expand_bg, coords, italics, underline, strikethrough, valign } =
-            self;
+        let Self {
+            font_id,
+            extra_letter_spacing,
+            line_height,
+            color,
+            background,
+            expand_bg,
+            coords,
+            italics,
+            underline,
+            strikethrough,
+            valign,
+        } = self;
         font_id.hash(state);
         emath::OrderedFloat(*extra_letter_spacing).hash(state);
         if let Some(line_height) = *line_height {
@@ -593,7 +650,11 @@ impl core::hash::Hash for TextFormat {
 impl TextFormat {
     #[inline]
     pub fn simple(font_id: FontId, color: Color32) -> Self {
-        Self { font_id, color, ..Default::default() }
+        Self {
+            font_id,
+            color,
+            ..Default::default()
+        }
     }
 }
 
@@ -667,7 +728,12 @@ pub struct TextWrapping {
 impl core::hash::Hash for TextWrapping {
     #[inline]
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        let Self { max_width, max_rows, break_anywhere, overflow_character } = self;
+        let Self {
+            max_width,
+            max_rows,
+            break_anywhere,
+            overflow_character,
+        } = self;
         emath::OrderedFloat(*max_width).hash(state);
         max_rows.hash(state);
         break_anywhere.hash(state);
@@ -677,7 +743,12 @@ impl core::hash::Hash for TextWrapping {
 
 impl Default for TextWrapping {
     fn default() -> Self {
-        Self { max_width: f32::INFINITY, max_rows: usize::MAX, break_anywhere: false, overflow_character: Some('…') }
+        Self {
+            max_width: f32::INFINITY,
+            max_rows: usize::MAX,
+            break_anywhere: false,
+            overflow_character: Some('…'),
+        }
     }
 }
 
@@ -693,17 +764,28 @@ impl TextWrapping {
 
     /// A row can be as long as it need to be.
     pub fn no_max_width() -> Self {
-        Self { max_width: f32::INFINITY, ..Default::default() }
+        Self {
+            max_width: f32::INFINITY,
+            ..Default::default()
+        }
     }
 
     /// A row can be at most `max_width` wide but can wrap in any number of lines.
     pub fn wrap_at_width(max_width: f32) -> Self {
-        Self { max_width, ..Default::default() }
+        Self {
+            max_width,
+            ..Default::default()
+        }
     }
 
     /// Elide text that doesn't fit within the given width, replaced with `…`.
     pub fn truncate_at_width(max_width: f32) -> Self {
-        Self { max_width, max_rows: 1, break_anywhere: true, ..Default::default() }
+        Self {
+            max_width,
+            max_rows: 1,
+            break_anywhere: true,
+            ..Default::default()
+        }
     }
 }
 
@@ -802,7 +884,10 @@ impl PlacedRow {
     pub fn rect_without_leading_space(&self) -> Rect {
         let x = self.pos.x + self.glyphs.first().map_or(0.0, |g| g.pos.x);
         let right = self.pos.x + self.size.x;
-        Rect::from_min_max(Pos2::new(x, self.pos.y), Pos2::new(right, self.pos.y + self.size.y))
+        Rect::from_min_max(
+            Pos2::new(x, self.pos.y),
+            Pos2::new(right, self.pos.y + self.size.y),
+        )
     }
 }
 
@@ -870,7 +955,12 @@ pub struct RowVisuals {
 
 impl Default for RowVisuals {
     fn default() -> Self {
-        Self { mesh: Default::default(), mesh_bounds: Rect::NOTHING, glyph_index_start: 0, glyph_vertex_range: 0..0 }
+        Self {
+            mesh: Default::default(),
+            mesh_bounds: Rect::NOTHING,
+            glyph_index_start: 0,
+            glyph_vertex_range: 0..0,
+        }
     }
 }
 
@@ -1003,9 +1093,16 @@ impl Row {
         // Snap to the side of the cluster that `desired_x` is on.
         let glyphs = &self.glyphs[cluster.start.0..cluster.end.0];
         let left = glyphs.iter().map(|g| g.pos.x).fold(f32::INFINITY, f32::min);
-        let right = glyphs.iter().map(Glyph::max_x).fold(f32::NEG_INFINITY, f32::max);
+        let right = glyphs
+            .iter()
+            .map(Glyph::max_x)
+            .fold(f32::NEG_INFINITY, f32::max);
         let past_center = f32::midpoint(left, right) <= desired_x;
-        if past_center == glyphs[0].is_rtl() { cluster.start } else { cluster.end }
+        if past_center == glyphs[0].is_rtl() {
+            cluster.start
+        } else {
+            cluster.end
+        }
     }
 
     /// Like [`Self::char_at`], but may land inside a grapheme cluster.
@@ -1024,7 +1121,9 @@ impl Row {
         let mut nearest: Option<(f32, usize)> = None;
         for (i, glyph) in self.glyphs.iter().enumerate() {
             let rect = glyph.logical_rect();
-            let distance = (rect.min.x - desired_x).max(desired_x - rect.max.x).max(0.0);
+            let distance = (rect.min.x - desired_x)
+                .max(desired_x - rect.max.x)
+                .max(0.0);
             if nearest.is_none_or(|(best, _)| distance < best) {
                 nearest = Some((distance, i));
             }
@@ -1034,7 +1133,11 @@ impl Row {
         };
         let glyph = &self.glyphs[i];
         let past_center = glyph.logical_rect().center().x <= desired_x;
-        if past_center == glyph.is_rtl() { CharIndex(i) } else { CharIndex(i + 1) }
+        if past_center == glyph.is_rtl() {
+            CharIndex(i)
+        } else {
+            CharIndex(i + 1)
+        }
     }
 
     /// The x coordinate of a cursor placed before the char at `column`
@@ -1134,7 +1237,11 @@ impl Galley {
     pub fn intrinsic_size(&self) -> Vec2 {
         // We do the rounding here instead of in `round_output_to_gui` so that rounding
         // errors don't accumulate when concatenating multiple galleys.
-        if self.job.round_output_to_gui { self.intrinsic_size.round_ui() } else { self.intrinsic_size }
+        if self.job.round_output_to_gui {
+            self.intrinsic_size.round_ui()
+        } else {
+            self.intrinsic_size
+        }
     }
 
     pub(crate) fn round_output_to_gui(&mut self) {
@@ -1157,7 +1264,11 @@ impl Galley {
             // we should let the user know by reporting that our width is wider than the wrap width.
         } else {
             // Make sure we don't report being wider than the wrap width the user picked:
-            rect.max.x = rect.max.x.at_most(rect.min.x + self.job.wrap.max_width).floor_ui();
+            rect.max.x = rect
+                .max
+                .x
+                .at_most(rect.min.x + self.job.wrap.max_width)
+                .floor_ui();
         }
     }
 
@@ -1181,35 +1292,50 @@ impl Galley {
             let current_y_offset = merged_galley.rect.height();
             let is_last_galley = i + 1 == galleys.len();
 
-            merged_galley.rows.extend(galley.rows.iter().enumerate().map(|(row_idx, placed_row)| {
-                let new_pos = placed_row.pos + current_y_offset * Vec2::Y;
-                let new_pos = new_pos.round_to_pixels(pixels_per_point);
-                merged_galley.mesh_bounds |= placed_row.visuals.mesh_bounds.translate(new_pos.to_vec2());
-                merged_galley.rect |= Rect::from_min_size(new_pos, placed_row.size);
+            merged_galley
+                .rows
+                .extend(galley.rows.iter().enumerate().map(|(row_idx, placed_row)| {
+                    let new_pos = placed_row.pos + current_y_offset * Vec2::Y;
+                    let new_pos = new_pos.round_to_pixels(pixels_per_point);
+                    merged_galley.mesh_bounds |=
+                        placed_row.visuals.mesh_bounds.translate(new_pos.to_vec2());
+                    merged_galley.rect |= Rect::from_min_size(new_pos, placed_row.size);
 
-                let mut ends_with_newline = placed_row.ends_with_newline;
-                let is_last_row_in_galley = row_idx + 1 == galley.rows.len();
-                // Since we remove the `\n` when splitting rows, we need to add it back here
-                ends_with_newline |= !is_last_galley && is_last_row_in_galley;
-                super::PlacedRow { pos: new_pos, row: Arc::clone(&placed_row.row), ends_with_newline }
-            }));
+                    let mut ends_with_newline = placed_row.ends_with_newline;
+                    let is_last_row_in_galley = row_idx + 1 == galley.rows.len();
+                    // Since we remove the `\n` when splitting rows, we need to add it back here
+                    ends_with_newline |= !is_last_galley && is_last_row_in_galley;
+                    super::PlacedRow {
+                        pos: new_pos,
+                        row: Arc::clone(&placed_row.row),
+                        ends_with_newline,
+                    }
+                }));
 
             merged_galley.num_vertices += galley.num_vertices;
             merged_galley.num_indices += galley.num_indices;
             // Note that if `galley.elided` is true this will be the last `Galley` in
             // the vector and the loop will end.
             merged_galley.elided |= galley.elided;
-            merged_galley.intrinsic_size.x = f32::max(merged_galley.intrinsic_size.x, galley.intrinsic_size.x);
+            merged_galley.intrinsic_size.x =
+                f32::max(merged_galley.intrinsic_size.x, galley.intrinsic_size.x);
             merged_galley.intrinsic_size.y += galley.intrinsic_size.y;
         }
 
         // Each galley aligned its right-to-left rows to its own widest row:
-        if super::text_layout::align_rtl_rows_to_start(&merged_galley.job, &mut merged_galley.rows, pixels_per_point) {
+        if super::text_layout::align_rtl_rows_to_start(
+            &merged_galley.job,
+            &mut merged_galley.rows,
+            pixels_per_point,
+        ) {
             merged_galley.rect = Rect::ZERO;
             merged_galley.mesh_bounds = Rect::NOTHING;
             for placed_row in &merged_galley.rows {
                 merged_galley.rect |= placed_row.rect();
-                merged_galley.mesh_bounds |= placed_row.visuals.mesh_bounds.translate(placed_row.pos.to_vec2());
+                merged_galley.mesh_bounds |= placed_row
+                    .visuals
+                    .mesh_bounds
+                    .translate(placed_row.pos.to_vec2());
             }
         }
 
@@ -1277,7 +1403,11 @@ impl Galley {
         let Some(row) = self.rows.get(layout_cursor.row) else {
             return self.end_pos();
         };
-        let x = self.caret_x(layout_cursor.row, layout_cursor.column, cursor.prefer_next_row);
+        let x = self.caret_x(
+            layout_cursor.row,
+            layout_cursor.column,
+            cursor.prefer_next_row,
+        );
         Rect::from_min_max(pos2(x, row.min_y()), pos2(x, row.max_y()))
     }
 
@@ -1318,7 +1448,10 @@ impl Galley {
                 best_y_dist = y_dist;
                 // char_at is `Row` not `PlacedRow` relative which means we have to subtract the pos.
                 let (column, prefer_next_row) = row.caret_at(pos.x - row.pos.x);
-                cursor = CCursor { index: ccursor_index + column, prefer_next_row };
+                cursor = CCursor {
+                    index: ccursor_index + column,
+                    prefer_next_row,
+                };
 
                 if is_pos_within_row {
                     return cursor;
@@ -1347,7 +1480,10 @@ impl Galley {
         if self.rows.is_empty() {
             return Default::default();
         }
-        let mut ccursor = CCursor { index: CharIndex::ZERO, prefer_next_row: true };
+        let mut ccursor = CCursor {
+            index: CharIndex::ZERO,
+            prefer_next_row: true,
+        };
         for row in &self.rows {
             let row_char_count = row.char_count_including_newline();
             ccursor.index += row_char_count;
@@ -1361,17 +1497,26 @@ impl Galley {
     // The returned cursor is clamped.
     pub fn layout_from_cursor(&self, cursor: CCursor) -> LayoutCursor {
         let prefer_next_row = cursor.prefer_next_row;
-        let mut ccursor_it = CCursor { index: CharIndex::ZERO, prefer_next_row };
+        let mut ccursor_it = CCursor {
+            index: CharIndex::ZERO,
+            prefer_next_row,
+        };
 
         for (row_nr, row) in self.rows.iter().enumerate() {
             let row_char_count = row.char_count_excluding_newline();
 
-            if ccursor_it.index <= cursor.index && cursor.index <= ccursor_it.index + row_char_count {
+            if ccursor_it.index <= cursor.index && cursor.index <= ccursor_it.index + row_char_count
+            {
                 let column = cursor.index - ccursor_it.index;
 
-                let select_next_row_instead = prefer_next_row && !row.ends_with_newline && column >= row.char_count_excluding_newline();
+                let select_next_row_instead = prefer_next_row
+                    && !row.ends_with_newline
+                    && column >= row.char_count_excluding_newline();
                 if !select_next_row_instead {
-                    return LayoutCursor { row: row_nr, column };
+                    return LayoutCursor {
+                        row: row_nr,
+                        column,
+                    };
                 }
             }
             ccursor_it.index += row.char_count_including_newline();
@@ -1379,7 +1524,10 @@ impl Galley {
         debug_assert!(ccursor_it == self.end(), "Cursor out of bounds");
 
         if let Some(last_row) = self.rows.last() {
-            LayoutCursor { row: self.rows.len() - 1, column: last_row.char_count_including_newline() }
+            LayoutCursor {
+                row: self.rows.len() - 1,
+                column: last_row.char_count_including_newline(),
+            }
         } else {
             Default::default()
         }
@@ -1390,8 +1538,12 @@ impl Galley {
             return self.end();
         }
 
-        let prefer_next_row = layout_cursor.column < self.rows[layout_cursor.row].char_count_excluding_newline();
-        let mut cursor_it = CCursor { index: CharIndex::ZERO, prefer_next_row };
+        let prefer_next_row =
+            layout_cursor.column < self.rows[layout_cursor.row].char_count_excluding_newline();
+        let mut cursor_it = CCursor {
+            index: CharIndex::ZERO,
+            prefer_next_row,
+        };
 
         for (row_nr, row) in self.rows.iter().enumerate() {
             if row_nr == layout_cursor.row {
@@ -1437,7 +1589,11 @@ impl Galley {
         clamped
     }
 
-    pub fn cursor_up_one_row(&self, cursor: &CCursor, h_pos: Option<f32>) -> (CCursor, Option<f32>) {
+    pub fn cursor_up_one_row(
+        &self,
+        cursor: &CCursor,
+        h_pos: Option<f32>,
+    ) -> (CCursor, Option<f32>) {
         let layout_cursor = self.layout_from_cursor(*cursor);
         let h_pos = h_pos.unwrap_or_else(|| self.pos_from_cursor(*cursor).center().x);
         if layout_cursor.row == 0 {
@@ -1446,23 +1602,41 @@ impl Galley {
             let new_row = layout_cursor.row - 1;
 
             // Keep the same x coordinate. `caret_at` is row-relative.
-            let (column, downstream) = self.rows[new_row].caret_at(h_pos - self.rows[new_row].pos.x);
-            let new_cursor = self.cursor_from_layout(LayoutCursor { row: new_row, column });
-            let new_cursor = CCursor { prefer_next_row: downstream, ..new_cursor };
+            let (column, downstream) =
+                self.rows[new_row].caret_at(h_pos - self.rows[new_row].pos.x);
+            let new_cursor = self.cursor_from_layout(LayoutCursor {
+                row: new_row,
+                column,
+            });
+            let new_cursor = CCursor {
+                prefer_next_row: downstream,
+                ..new_cursor
+            };
             (new_cursor, Some(h_pos))
         }
     }
 
-    pub fn cursor_down_one_row(&self, cursor: &CCursor, h_pos: Option<f32>) -> (CCursor, Option<f32>) {
+    pub fn cursor_down_one_row(
+        &self,
+        cursor: &CCursor,
+        h_pos: Option<f32>,
+    ) -> (CCursor, Option<f32>) {
         let layout_cursor = self.layout_from_cursor(*cursor);
         let h_pos = h_pos.unwrap_or_else(|| self.pos_from_cursor(*cursor).center().x);
         if layout_cursor.row + 1 < self.rows.len() {
             let new_row = layout_cursor.row + 1;
 
             // Keep the same x coordinate. `caret_at` is row-relative.
-            let (column, downstream) = self.rows[new_row].caret_at(h_pos - self.rows[new_row].pos.x);
-            let new_cursor = self.cursor_from_layout(LayoutCursor { row: new_row, column });
-            let new_cursor = CCursor { prefer_next_row: downstream, ..new_cursor };
+            let (column, downstream) =
+                self.rows[new_row].caret_at(h_pos - self.rows[new_row].pos.x);
+            let new_cursor = self.cursor_from_layout(LayoutCursor {
+                row: new_row,
+                column,
+            });
+            let new_cursor = CCursor {
+                prefer_next_row: downstream,
+                ..new_cursor
+            };
 
             (new_cursor, Some(h_pos))
         } else {
@@ -1475,7 +1649,10 @@ impl Galley {
         layout_cursor.column = CharIndex::ZERO;
 
         loop {
-            let prev_row = layout_cursor.row.checked_sub(1).and_then(|row| self.rows.get(row));
+            let prev_row = layout_cursor
+                .row
+                .checked_sub(1)
+                .and_then(|row| self.rows.get(row));
 
             let Some(prev_row) = prev_row else {
                 // This is the first row
