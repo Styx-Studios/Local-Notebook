@@ -4,9 +4,8 @@ Desktop app of the Local suite: **pure Rust + forked egui**, no webview/React/TS
 folder (`.md` files + frontmatter + wikilinks + `_attachments/`); the only state of its own is
 `.openobsidian/srs.json`. No account, telemetry or third-party service.
 
-Behaviour comes from **OpenObsidian** (`C:\Dev\legado\OpenObsidian\desktop`, Electron v1.2.1) as the spec;
-structure comes from the craft standard (`docs/planos/padrao-craft.md` in dev-notes). Vault contract
-shared with OpenObsidianAndroid: files-only (backlog B18).
+Structure comes from the craft standard (`docs/planos/padrao-craft.md` in dev-notes). The vault contract
+with the Android app is files only (backlog B18).
 
 ## How work reaches `main` (common to every Local app)
 
@@ -125,5 +124,4 @@ go to the app. All three paths have tests in `tests/agent_native.rs`.
 
 Mentions of `storytold/*` in code, comments, docs and attributions are historical reference and
 a license obligation. **Nothing** is read from `C:\Dev\storytold` in build, test or release: everything comes from the
-repository itself (crates.io pinned by the lock + `libs/`/`assets/craft-fonts` vendored). The functional spec
-of the port lives in `C:\Dev\legado\OpenObsidian\desktop` and is **read-only**.
+repository itself (crates.io pinned by the lock + `libs/`/`assets/craft-fonts` vendored).
