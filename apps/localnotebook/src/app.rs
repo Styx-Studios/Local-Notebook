@@ -129,7 +129,9 @@ impl LocalApp {
         craft_desktop_theme::follow(&cc.egui_ctx);
         let prefs = Prefs::load();
         i18n::set_language(&prefs.language);
-        Self::build(&cc.egui_ctx, frame, prefs)
+        let mut app = Self::build(&cc.egui_ctx, frame, prefs);
+        app.chat.load();
+        app
     }
 
     /// The app the headless tests drive: no window, and nothing written to the user's settings file.
@@ -240,11 +242,8 @@ impl LocalApp {
             fs_change: None,
             saved_at: None,
             dialog: None,
-            chat: {
-                let mut chat = Chat::default();
-                chat.load();
-                chat
-            },
+            // The user's connection is read by `new`, not here: the app the tests build stays off it.
+            chat: Chat::default(),
             qa_shot: crate::legacy::env_var_os("QA_SHOT").map(|path| QaShot {
                 path: PathBuf::from(path),
                 frames: crate::legacy::env_var("QA_FRAMES").and_then(|frames| frames.parse().ok()).unwrap_or(40),

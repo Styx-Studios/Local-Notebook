@@ -22,6 +22,12 @@ const BUDGET_CHARS: usize = 24_000;
 /// The width of the connection dialog, from the shared component (the flashcards dialog uses it too).
 pub const DIALOG_WIDTH: f32 = ui::ConnectionsPanel::WIDTH;
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread read the user's connections store (the tests check it stays 0).
+    pub(crate) static STORE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The chat beside the note.
 pub struct Chat {
     pub open: bool,
@@ -54,8 +60,11 @@ impl Default for Chat {
 }
 
 impl Chat {
-    /// Loads the saved connection, if there is one.
+    /// Loads the saved connection, if there is one. Only the app's start calls it: the app the
+    /// tests build never touches the user's store.
     pub fn load(&mut self) {
+        #[cfg(test)]
+        STORE_READS.with(|reads| reads.set(reads.get() + 1));
         match ai::connections() {
             Ok(all) => self.connection = all.into_iter().next(),
             Err(error) => log::warn!("ai: cannot read the connections: {error}"),
