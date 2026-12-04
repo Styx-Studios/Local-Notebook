@@ -81,17 +81,12 @@ commit with locked dependencies checked by `cargo-deny`.
 ## Where it comes from
 
 Until version 1.9 this app was called Local Obsidian; it was renamed because Obsidian is another
-company's trademark (the repository keeps the old name until it moves to the organization).
+company's trademark.
 
-Local Notebook is a rewrite of **OpenObsidian**, an earlier app by the same maintainer built with
-Electron, React and TypeScript. The old app is the specification of behaviour; the code is new, in
-Rust, on the structure every Local app shares (it was started from our app template). Deliberate
-differences from the Electron app are recorded in [UPSTREAM-SYNC.md](UPSTREAM-SYNC.md).
-
-Why rewrite instead of keeping Electron: one runtime for the whole suite, a much smaller app that
-starts fast, no web engine between your files and the screen, and the same shell, updater and
-release process as the other Local apps. What it cost: Electron plugins cannot exist here, and some
-features had to be rebuilt from scratch (PDF export, the reading view).
+Local Notebook is our own app, written in Rust on the structure every Local app shares (it was started
+from our app template). There is no upstream project to fork. It is a small app that starts fast, with
+no web engine between your files and the screen, and the same shell, updater and release process as
+the other Local apps. It has no plugin system.
 
 ## How the app is built
 
