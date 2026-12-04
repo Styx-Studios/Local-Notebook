@@ -25,8 +25,8 @@ extra .github/workflows/android-ci.yml | the Android app (android/) has its own 
      steps:
 
 @@ release.yml | describes the Android APK this release also ships
- # Tag vX.Y.Z -> builda Windows (MSI + portable) e Linux (AppImage, deb, rpm, tar.gz),
--# empacota o Arch a partir do tarball e publica tudo na GitHub Release da tag.
+ # Tag vX.Y.Z -> builds Windows (MSI + portable) and Linux (AppImage, deb, rpm, tar.gz),
+-# packages Arch from the tarball and publishes everything to the tag's GitHub Release.
 +# empacota o Arch a partir do tarball, builda o APK assinado do Android (mesma versão do desktop,
 +# conferida contra a tag) e publica tudo na mesma GitHub Release da tag, que é a `latest`.
  #
