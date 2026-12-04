@@ -8,6 +8,7 @@ subst com.localapp.app => com.localobsidian.app
 subst localapp => localnotebook
 subst LOCALAPP => LOCALNOTEBOOK
 subst Local App => Local Notebook
+extra .github/workflows/android-ci.yml | the Android app (android/) has its own CI
 
 @@ ci.yml | the Android app has its own CI (android-ci.yml)
      branches: [main, master, "claude/**"]
