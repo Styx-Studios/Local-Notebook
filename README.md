@@ -106,7 +106,7 @@ features had to be rebuilt from scratch (PDF export, the reading view).
 | `ai` | the optional AI chat |
 
 None of these crates knows about the UI or the file system beyond what its role needs;
-`cargo xtask layers` enforces the direction. The desktop app (`apps/localobsidian`) puts them behind
+`cargo xtask layers` enforces the direction. The desktop app (`apps/localnotebook`) puts them behind
 an egui interface.
 
 ## Keyboard shortcuts
@@ -119,8 +119,8 @@ an egui interface.
 
 ```sh
 git clone https://github.com/Styx-Studios/Local-Notebook
-cd Local-Obsidian
-cargo run --release -p localobsidian
+cd Local-Notebook
+cargo run --release -p localnotebook
 cargo xtask ci        # all local checks
 ```
 
