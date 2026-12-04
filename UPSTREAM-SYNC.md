@@ -119,6 +119,7 @@ mesmo cofre responder diferente nos dois lados. Quando o Android for tocado de n
 | `libs/winit` | storytold/winit (fork do winit) | `a517b3846ee8457d84ee4975110bfda6797c44dc` | idem |
 | `libs/craft-libs` | storytold/craft-libs | base `1e6f1278` | idem, **exceto** `crates/update` (abaixo) |
 | `libs/craft-libs/crates/update` | **`Styx-Studios/local-libs`** | `HASHES.update` da fonte | **fora do sync-upstream**: fork permanente consciente. Mudança vai na fonte e replica com `scripts/sync.ps1 -Mode push`; a cópia aqui é espelho e nunca se edita in place |
+| `libs/craft-libs/crates/platform`, `libs/craft-libs/crates/i18n` | **`Styx-Studios/local-libs`** (ours since 2026-12-04) | `HASHES.platform`, `HASHES.i18n` of the source | **out of `sync-upstream`**, like `update`: change them in the source and replicate with `scripts/sync.ps1 -Crate <crate> -Mode push`; `scripts/check-mirror.sh` fails on an edited copy |
 | `libs/winprint.rs` | alampy/winprint.rs (BSD-3) | `417ac3c` (+ `winprint-gdi` no rev antigo) | usado por `craft-libs/crates/print`; upstream vivo, patches genéricos vão por PR |
 | `libs/rustls-rustcrypto` | fork da suíte | - | o `craft-update` pina este fork (o upstream alpha puxa rustls-webpki 0.102 só por `alg_id`) |
 | `assets/craft-fonts` | storytold/craft-fonts | `b076417b5880bd4154bd22f00695b1d28c6bea83` | build input (`CRAFT_FONTS_DIR`); atualiza trocando a árvore inteira e o rev em `packaging/fonts.sh`, `packaging/windows/fonts.ps1` e no CI |
