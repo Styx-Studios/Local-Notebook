@@ -2155,6 +2155,16 @@ fn shell_sized(theme: craft_icons::ThemeMode, width: f32, height: f32) -> Shell 
     harness
 }
 
+/// `cargo test` never reads the user's AI connections: the window the tests build leaves the store
+/// alone (a screenshot of the chat can't show the user's model).
+#[test]
+fn the_tests_never_read_the_users_connections() {
+    crate::ai_ui::STORE_READS.with(|reads| reads.set(0));
+    let mut harness = shell(craft_icons::ThemeMode::Light);
+    harness.run();
+    assert_eq!(crate::ai_ui::STORE_READS.with(std::cell::Cell::get), 0, "a test read the user's AI connections");
+}
+
 /// The theme, whether Settings is open and whether the palette is open.
 fn shell_state(harness: &Shell) -> (craft_icons::ThemeMode, bool, bool) {
     harness.state().as_ref().expect("the app is built on the first frame").shell_state()
