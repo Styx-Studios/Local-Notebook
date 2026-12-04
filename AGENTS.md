@@ -1,95 +1,127 @@
 # AGENTS.md — Local Notebook
 
-App desktop da suíte Local: **Rust puro + egui forkado**, sem webview/React/TS. O vault é a pasta
-do usuário (arquivos `.md` + frontmatter + wikilinks + `_attachments/`); o único estado próprio é
-`.openobsidian/srs.json`. Sem conta, telemetria ou serviço de terceiro.
+Desktop app of the Local suite: **pure Rust + forked egui**, no webview/React/TS. The vault is the user's
+folder (`.md` files + frontmatter + wikilinks + `_attachments/`); the only state of its own is
+`.openobsidian/srs.json`. No account, telemetry or third-party service.
 
-Comportamento vem do **OpenObsidian** (`C:\Dev\legado\OpenObsidian\desktop`, Electron v1.2.1) como spec;
-estrutura vem do padrão craft (`docs/planos/padrao-craft.md` no dev-notes). Contrato de vault
-compartilhado com o OpenObsidianAndroid: files-only (backlog B18).
+Structure comes from the craft standard (`docs/planos/padrao-craft.md` in dev-notes). The vault contract
+with the Android app is files only (backlog B18).
 
-## Regras
-- **Dependências:** toda dep que entra/sai/atualiza exige `Cargo.lock` commitado + linha no
-  inventário do repo `Styx-Studios/local-deps` (regra completa em `local-deps/WORKFLOW.md`).
-- **Sem fontes git:** nenhuma dependência pode apontar para `git+` (o CI valida; vale para o
-  `Cargo.lock` da raiz e o de `libs/craft-libs`). Tudo vem do crates.io (pinado pelo lock) ou de
-  `libs/` (vendored). Dep nova também precisa ser pure Rust (sem C) e compatível com o egui forkado
-  via `[patch]`.
-- **egui/winit/craft-libs do fork vendored**, nunca do crates.io; nunca `lab-ui`.
-- **craft-update tem fonte única** (`Styx-Studios/local-libs`): a cópia em `libs/craft-libs/crates/update`
-  é espelho — mudança se faz na fonte e replica com `scripts/sync.ps1 -Mode push`.
-- **Never-crash:** nada de `unwrap`/`expect`/`panic!`/`unreachable!`/`todo!` fora de testes (o clippy
-  barra), `unsafe` proibido. Toda entrada (caminho, arquivo, argumento) é hostil até prova em
-  contrário — e num vault, arquivo de terceiro é entrada hostil por definição.
-- **Notas são do usuário:** nada de formato proprietário, nada de reescrever o vault para caber no
-  app. Save é atômico (temp + rename), rename preserva `[[links]]`.
-- **Commit:** mensagem em português, sem Co-Authored-By, paths explícitos.
-- **Release:** `cargo xtask version set X.Y.Z` **antes** de toda tag → tag `vX.Y.Z` → o Actions
-  builda e publica. Mínimo local.
-- **Disco:** no workspace do João vale a política de `target/` do dev-notes (`MEMORY.md` §4 — limpa o que
-  está frio ou feito, mantém durante iteração ativa); fora dele, `cargo clean` ao terminar. Builds pesados são do CI.
+## How work reaches `main` (common to every Local app)
 
-## Estrutura
-- `apps/localnotebook` — o app: `main.rs` (args, ícone, janela), `app.rs` (barra de menus, botões da suíte —
-  paleta, tema, engrenagem —, Configurações, About com update, a página; a paleta de comandos fica em
-  `app/commands.rs`), `i18n.rs`, `pickers.rs`, `fonts.rs`, `suite_entry.rs` (entrada no catálogo),
-  `build.rs` (ícone/VERSIONINFO, catálogos i18n, fontes)
-- `crates/localnotebook-*` — camadas (registradas em `xtask/src/layers.rs` `TABLE`); UI só em L5+
-- `libs/` — forks vendored: `craft-libs` (com `crates/update` espelhado do `local-libs`), `egui` 6d518fc,
-  `winit` a517b38, `winprint.rs`, `rustls-rustcrypto`, `local-ai` (o cliente BYOK da suíte, conforme)
+This repository is one of the Local apps. The suite-wide rules live in the maintainer's private
+`dev-notes` repository (`AGENTS.md`, `MEMORY.md`, `docs/git-protocol.md`, `docs/planos/padrao-craft.md`).
+**If you are an agent and that repository is not on this machine, stop and ask the maintainer before
+changing anything:** the rules below are the summary, not the whole.
+
+- **Never in the main checkout.** Work in a worktree `<root>/worktree-claude/<repo>-<topic>` on a
+  branch `claude/<topic>`, created from an up-to-date `origin/main`; push the branch. The main
+  checkout stays clean on `main`. Nothing is committed directly to `main`.
+- **Commits:** in Portuguese, one intent per commit, no `Co-Authored-By`. Everything published in the
+  repository (README, ROADMAP, docs, code comments, this file) is in English.
+- **Local gate before every push:** `cargo xtask ci` (format, clippy with `-D warnings`, build, unit
+  and kittest tests, the app's own checks, `cargo deny`, the `local-libs` mirror check). Never
+  `cargo fmt --all`: it reformats the vendored code in `libs/`. Changed `packaging/`? The gate still
+  runs: tests read the `.wxs`, `.desktop` and metainfo files.
+- **Release only through `release.sh`** (`Styx-Studios-Crates/scripts/release.sh <app> <branch> <X.Y.Z>`
+  in `dev-notes`): it merges the green branch, bumps the version, waits for CI on `main` and pushes
+  the tag; GitHub Actions builds and publishes. Never create a tag or a release by hand. Changes that
+  do not alter the binary (docs, this file, README, workflows, `deny.toml`) need no release: open a
+  pull request from the `claude/<topic>` branch, wait for green CI and merge it; no version bump, no tag.
+- **Delivery standard** for code and UI:
+  - a clean-context review of each unit before the next one;
+  - a test that fails without the change for every bug, and a test for every new function;
+    `cargo test` never reads or writes the user's real settings, files or AI connections;
+  - UI: a visual pass in light and dark, at the window's minimum width and at about 1100 px, using
+    mouse **and** keyboard;
+  - accessibility: every new or touched control has a name, the right role and works from the
+    keyboard (visible focus, Tab order, Enter/Space, Esc), with an automatic kittest check on the
+    AccessKit tree;
+  - docs that the change made false (README, ROADMAP, this file) fixed in the same change.
+- **Dependencies:** every added, removed or updated dependency needs the committed `Cargo.lock` and a
+  line in the `Styx-Studios/local-deps` inventory. No git dependencies.
+- **Shared code** (`craft-update`, `craft-mcp`, `craft-ai-ui`, `craft-icons`, `craft-palette` under
+  `libs/craft-libs/crates/`, the fonts under `assets/craft-fonts/`, and `libs/local-ai/` where the app
+  has it): these are mirrors of `Styx-Studios/local-libs` and `Styx-Studios/local-ai`. Change them at
+  the source and sync; `scripts/check-mirror.sh` fails otherwise.
+- **Secrets:** never read, copy or print keys, keystores, passphrases or `.env` files.
+
+## Rules
+- **Commits:** add files by explicit path (the rest of the commit rule is in the common block above).
+- **No git sources:** no dependency may point to `git+` (CI checks it; this applies to the root
+  `Cargo.lock` and to the one in `libs/craft-libs`). Everything comes from crates.io (pinned by the lock) or from
+  `libs/` (vendored). A new dependency must also be pure Rust (no C) and compatible with the forked egui
+  through `[patch]`.
+- **egui/winit/craft-libs from the vendored fork**, never from crates.io; never `lab-ui`.
+- **craft-update has a single source** (`Styx-Studios/local-libs`): the copy in `libs/craft-libs/crates/update`
+  is a mirror — changes are made at the source and replicated with `scripts/sync.ps1 -Mode push`.
+- **Never-crash:** no `unwrap`/`expect`/`panic!`/`unreachable!`/`todo!` outside tests (clippy
+  blocks them), `unsafe` forbidden. Every input (path, file, argument) is hostile until proven
+  otherwise — and in a vault, a third-party file is hostile input by definition.
+- **Notes belong to the user:** no proprietary format, no rewriting the vault to fit the
+  app. Save is atomic (temp + rename), rename preserves `[[links]]`.
+- **Disk:** on the maintainer's workstation the `target/` policy of `dev-notes` (`MEMORY.md` §4) applies; elsewhere, `cargo clean` when done.
+
+## Structure
+- `apps/localnotebook` — the app: `main.rs` (args, icon, window), `app.rs` (menu bar, suite buttons —
+  palette, theme, gear —, Settings, About with update, the page; the command palette lives in
+  `app/commands.rs`), `i18n.rs`, `pickers.rs`, `fonts.rs`, `suite_entry.rs` (entry in the catalogue),
+  `build.rs` (icon/VERSIONINFO, i18n catalogues, fonts)
+- `crates/localnotebook-*` — layers (registered in `xtask/src/layers.rs` `TABLE`); UI only in L5+
+- `libs/` — vendored forks: `craft-libs` (with `crates/update` mirrored from `local-libs`), `egui` 6d518fc,
+  `winit` a517b38, `winprint.rs`, `rustls-rustcrypto`, `local-ai` (the suite's BYOK client, conforming)
 - `assets/` — `app-icon/`, `craft-fonts/` vendored (build input `CRAFT_FONTS_DIR`), `ATTRIBUTION.md`
-- `i18n/locales/` — catálogos TSV `context⇥fonte EN⇥tradução`, embutidos pelo `build.rs`
+- `i18n/locales/` — TSV catalogues `context⇥EN source⇥translation`, embedded by `build.rs`
 - `packaging/` — Windows (WiX/MSI), Linux (AppImage/deb/rpm/tar), Arch (PKGBUILD)
 - `xtask/` — `ci`, `fmt`, `assets`, `layers`, `version`, `ico`, `qa-vault`/`qa-shots`/`qa-sample`
-- `scripts/check-mirror.sh` — confere as crates e os assets (`craft-fonts`) espelhados do `local-libs` contra a fonte (CI e `xtask ci`)
+- `scripts/check-mirror.sh` — checks the crates and assets (`craft-fonts`) mirrored from `local-libs` against the source (CI and `xtask ci`)
 
 ## Build
 ```
 cargo build --locked          # debug
-cargo test --locked           # as fontes vendored entram sempre (.cargo/config.toml), igual ao CI
-cargo xtask ci                # o gate local: o mesmo que o CI (fmt, clippy, build, assets, layers,
-                              # testes, cargo-deny, espelhos do local-libs)
+cargo test --locked           # the vendored sources are always used (.cargo/config.toml), same as CI
+cargo xtask ci                # the local gate: the same as CI (fmt, clippy, build, assets, layers,
+                              # tests, cargo-deny, local-libs mirrors)
 packaging/windows/package.ps1 # MSI + portable (Windows)
 packaging/linux/package.sh    # AppImage/deb/rpm/tar (Linux)
 ```
 
 ## Assets
-- Nenhum asset de produto proprietário. Só trabalho próprio, domínio público/CC0, CC-BY com
-  atribuição, OFL ou permissivo (MIT/Apache).
-- Todo asset tem linha em `assets/ATTRIBUTION.md` no mesmo commit (`cargo xtask assets` valida;
-  `libs/` é árvore vendored e carrega a atribuição de origem).
-- Fontes fora do que o egui embute vivem no craft-fonts (`assets/craft-fonts`).
+- No proprietary product assets. Only own work, public domain/CC0, CC-BY with
+  attribution, OFL or permissive (MIT/Apache).
+- Every asset has a line in `assets/ATTRIBUTION.md` in the same commit (`cargo xtask assets` checks it;
+  `libs/` is a vendored tree and carries the attribution of its origin).
+- Fonts beyond what egui embeds live in craft-fonts (`assets/craft-fonts`).
 
 ## Agent-native (MCP)
-Todo comando do app é alcançável por um agente. O servidor é `localnotebook mcp` (stdio), sobre o
-`craft-mcp` da suíte (`libs/craft-libs/crates/mcp`, fonte `local-libs` — espelho, não editar), com
-três ferramentas: `command_list` (o catálogo: id, rótulo, menu, `appOnly` e o schema dos parâmetros),
-`command_run` (um id com `params`) e `command_batch` (passos em ordem, com `"$N.path"` puxando o
-resultado de um passo anterior). Sem cliente MCP: `localnotebook commands [--search TEXT]` imprime o
-catálogo e `localnotebook run --in VAULT --script job.json` roda os mesmos passos. O catálogo é
-`src/automation/catalogue.rs`: os comandos da paleta (`src/app/commands.rs`) mais o lado de leitura e
-escrita do mesmo vault — `note.open`, `note.read`, `note.write`, `vault.inspect`, `vault.search` e
-`vault.diagnostics` (o que o editor, a barra lateral, o painel de busca e a janela de diagnóstico
-mostram). Nada de ação nova.
+Every app command is reachable by an agent. The server is `localnotebook mcp` (stdio), on top of the
+suite's `craft-mcp` (`libs/craft-libs/crates/mcp`, source `local-libs` — mirror, do not edit), with
+three tools: `command_list` (the catalogue: id, label, menu, `appOnly` and the parameter schema),
+`command_run` (one id with `params`) and `command_batch` (steps in order, with `"$N.path"` pulling the
+result of an earlier step). Without an MCP client: `localnotebook commands [--search TEXT]` prints the
+catalogue and `localnotebook run --in VAULT --script job.json` runs the same steps. The catalogue is
+`src/automation/catalogue.rs`: the palette commands (`src/app/commands.rs`) plus the read and
+write side of the same vault — `note.open`, `note.read`, `note.write`, `vault.inspect`, `vault.search` and
+`vault.diagnostics` (what the editor, the sidebar, the search panel and the diagnostics window
+show). No new actions.
 
-O vault é o documento: o headless abre, lê, escreve, cria, renomeia (reescrevendo os `[[links]]`) e
-busca **pelo próprio `VaultState` do app** (`src/automation/session.rs` — as mesmas gravações
-atômicas, o mesmo índice e o mesmo motor de busca), e a janela usa as mesmas funções em
-`src/live.rs`. Exportar HTML/PDF também: `write_html`/`write_pdf` no `app.rs` são os mesmos do menu.
-O que precisa da janela (seletores, viewport, sessão de revisão, chat de IA, updater, sair) diz
-`appOnly` e o headless o recusa apontando o modo live.
+The vault is the document: the headless mode opens, reads, writes, creates, renames (rewriting the `[[links]]`) and
+searches **through the app's own `VaultState`** (`src/automation/session.rs` — the same atomic
+writes, the same index and the same search engine), and the window uses the same functions in
+`src/live.rs`. HTML/PDF export too: `write_html`/`write_pdf` in `app.rs` are the same as the menu's.
+What needs the window (pickers, viewport, review session, AI chat, updater, quit) says
+`appOnly` and the headless mode refuses it, pointing to live mode.
 
-Modo live: `localnotebook --control PORT` abre o canal JSON em `127.0.0.1` e
-`localnotebook mcp --connect PORT` liga o MCP nele (porta nua = loopback; host que não é loopback é
-recusado antes de conectar). `--automation-read-root DIR`/`--automation-write-root DIR`
-(repetíveis, `--flag=DIR`) confinam os arquivos que os comandos abrem, leem, escrevem e exportam
-(renomear pede escrita no vault inteiro: pode reescrever qualquer nota); uma espécie sem raiz não
-concede nada daquele acesso e, sem nenhuma flag, não há confinamento. Com um app rodando, as flags
-vão para o app. As três vias têm teste em `tests/agent_native.rs`.
+Live mode: `localnotebook --control PORT` opens the JSON channel on `127.0.0.1` and
+`localnotebook mcp --connect PORT` connects MCP to it (bare port = loopback; a host that is not loopback is
+refused before connecting). `--automation-read-root DIR`/`--automation-write-root DIR`
+(repeatable, `--flag=DIR`) confine the files the commands open, read, write and export
+(rename needs write access to the whole vault: it can rewrite any note); a kind without a root does not
+grant any of that access and, with no flag at all, there is no confinement. With an app running, the flags
+go to the app. All three paths have tests in `tests/agent_native.rs`.
 
-## Upstream e a pasta `C:\Dev\storytold`
+## Upstream and the `C:\Dev\storytold` folder
 
-Menções a `storytold/*` em código, comentários, docs e atribuições são referência histórica e
-obrigação de licença. **Nada** é lido de `C:\Dev\storytold` em build, teste ou release: tudo vem do
-próprio repo (crates.io pinado pelo lock + `libs/`/`assets/craft-fonts` vendored). O spec funcional
-do port vive em `C:\Dev\legado\OpenObsidian\desktop` e é **somente leitura**.
+Mentions of `storytold/*` in code, comments, docs and attributions are historical reference and
+a license obligation. **Nothing** is read from `C:\Dev\storytold` in build, test or release: everything comes from the
+repository itself (crates.io pinned by the lock + `libs/`/`assets/craft-fonts` vendored).
