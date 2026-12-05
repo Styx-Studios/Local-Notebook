@@ -8,8 +8,9 @@ use emath::GuiRounding as _;
 use epaint::{Color32, Direction, Margin, Shape};
 
 use crate::{
-    AsIdSalt, Context, CursorIcon, Id, IdSalt, MouseWheelSource, NumExt as _, Pos2, Rangef, Rect, Response, Role, Sense, Ui, UiBuilder, UiKind,
-    UiStackInfo, Vec2, Vec2b, WidgetInfo, emath, epaint, lerp, pass_state, pos2, remap, remap_clamp, style::KineticScrollStyle, vec2,
+    AsIdSalt, Context, CursorIcon, Id, IdSalt, MouseWheelSource, NumExt as _, Pos2, Rangef, Rect,
+    Response, Role, Sense, Ui, UiBuilder, UiKind, UiStackInfo, Vec2, Vec2b, WidgetInfo, emath,
+    epaint, lerp, pass_state, pos2, remap, remap_clamp, style::KineticScrollStyle, vec2,
 };
 
 use super::scroll_physics::{AxisPhysics, WheelScroll, scroll_bounds};
@@ -118,7 +119,10 @@ impl State {
     /// This differs from [`Self::unclamped_offset`] only while the user is rubber-banding
     /// past the edge of the content.
     pub fn clamped_offset(&self) -> Vec2 {
-        Vec2::new(scroll_bounds(self.max_offset.x).clamp(self.offset.x), scroll_bounds(self.max_offset.y).clamp(self.offset.y))
+        Vec2::new(
+            scroll_bounds(self.max_offset.x).clamp(self.offset.x),
+            scroll_bounds(self.max_offset.y).clamp(self.offset.y),
+        )
     }
 
     /// The scroll offset, which can be outside of the valid range while the user is
@@ -147,7 +151,9 @@ impl State {
 
 /// Is `ui` inside another [`ScrollArea`]?
 fn has_scrolling_ancestor(ui: &Ui) -> bool {
-    ui.stack().iter().any(|stack| stack.kind() == Some(UiKind::ScrollArea))
+    ui.stack()
+        .iter()
+        .any(|stack| stack.kind() == Some(UiKind::ScrollArea))
 }
 
 pub struct ScrollAreaOutput<R> {
@@ -198,7 +204,11 @@ impl Default for ScrollBarVisibility {
 }
 
 impl ScrollBarVisibility {
-    pub const ALL: [Self; 3] = [Self::AlwaysHidden, Self::VisibleWhenNeeded, Self::AlwaysVisible];
+    pub const ALL: [Self; 3] = [
+        Self::AlwaysHidden,
+        Self::VisibleWhenNeeded,
+        Self::AlwaysVisible,
+    ];
 }
 
 /// When [`ScrollArea`] should let the user scroll by dragging the content.
@@ -271,16 +281,40 @@ pub struct ScrollSource {
 impl Default for ScrollSource {
     /// `scroll_bar` and `mouse_wheel` enabled; `drag` set to [`DragScroll::OnTouch`].
     fn default() -> Self {
-        Self { scroll_bar: true, drag: DragScroll::OnTouch, mouse_wheel: true }
+        Self {
+            scroll_bar: true,
+            drag: DragScroll::OnTouch,
+            mouse_wheel: true,
+        }
     }
 }
 
 impl ScrollSource {
-    pub const NONE: Self = Self { scroll_bar: false, drag: DragScroll::Never, mouse_wheel: false };
-    pub const ALL: Self = Self { scroll_bar: true, drag: DragScroll::Always, mouse_wheel: true };
-    pub const SCROLL_BAR: Self = Self { scroll_bar: true, drag: DragScroll::Never, mouse_wheel: false };
-    pub const DRAG: Self = Self { scroll_bar: false, drag: DragScroll::Always, mouse_wheel: false };
-    pub const MOUSE_WHEEL: Self = Self { scroll_bar: false, drag: DragScroll::Never, mouse_wheel: true };
+    pub const NONE: Self = Self {
+        scroll_bar: false,
+        drag: DragScroll::Never,
+        mouse_wheel: false,
+    };
+    pub const ALL: Self = Self {
+        scroll_bar: true,
+        drag: DragScroll::Always,
+        mouse_wheel: true,
+    };
+    pub const SCROLL_BAR: Self = Self {
+        scroll_bar: true,
+        drag: DragScroll::Never,
+        mouse_wheel: false,
+    };
+    pub const DRAG: Self = Self {
+        scroll_bar: false,
+        drag: DragScroll::Always,
+        mouse_wheel: false,
+    };
+    pub const MOUSE_WHEEL: Self = Self {
+        scroll_bar: false,
+        drag: DragScroll::Never,
+        mouse_wheel: true,
+    };
 
     /// Is everything disabled?
     #[inline]
@@ -306,7 +340,11 @@ impl BitOr for ScrollSource {
 
     #[inline]
     fn bitor(self, rhs: Self) -> Self::Output {
-        Self { scroll_bar: self.scroll_bar | rhs.scroll_bar, drag: self.drag | rhs.drag, mouse_wheel: self.mouse_wheel | rhs.mouse_wheel }
+        Self {
+            scroll_bar: self.scroll_bar | rhs.scroll_bar,
+            drag: self.drag | rhs.drag,
+            mouse_wheel: self.mouse_wheel | rhs.mouse_wheel,
+        }
     }
 }
 
@@ -802,11 +840,16 @@ impl ScrollArea {
 
         let id_salt = id_salt.unwrap_or_else(|| IdSalt::new("scroll_area"));
         let id = ui.make_persistent_id(id_salt);
-        ctx.check_for_id_clash(id, Rect::from_min_size(ui.available_rect_before_wrap().min, Vec2::ZERO), "ScrollArea");
+        ctx.check_for_id_clash(
+            id,
+            Rect::from_min_size(ui.available_rect_before_wrap().min, Vec2::ZERO),
+            "ScrollArea",
+        );
         let mut state = State::load(&ctx, id).unwrap_or_default();
 
         // Non-finite positions would poison layout and the stored state, so ignore them.
-        let requested_offset = [offset_x, offset_y].map(|offset| offset.filter(|offset| offset.is_finite()));
+        let requested_offset =
+            [offset_x, offset_y].map(|offset| offset.filter(|offset| offset.is_finite()));
         for (axis, offset) in requested_offset.iter().enumerate() {
             if let Some(offset) = offset {
                 // A caller-provided position supersedes previous motion on this axis.
@@ -824,8 +867,10 @@ impl ScrollArea {
             ScrollBarVisibility::AlwaysVisible => direction_enabled,
         };
 
-        let show_bars_factor =
-            Vec2::new(ctx.animate_bool_responsive(id.with("h"), show_bars[0]), ctx.animate_bool_responsive(id.with("v"), show_bars[1]));
+        let show_bars_factor = Vec2::new(
+            ctx.animate_bool_responsive(id.with("h"), show_bars[0]),
+            ctx.animate_bool_responsive(id.with("v"), show_bars[1]),
+        );
 
         let scroll_style = ui.spacing().scroll;
         let current_bar_use = if scroll_style.floating {
@@ -854,7 +899,11 @@ impl ScrollArea {
         };
 
         let vertical_bar_on_left = ui.style().right_to_left;
-        let bar_space_on_left = if vertical_bar_on_left { vec2(current_bar_use.x, 0.0) } else { Vec2::ZERO };
+        let bar_space_on_left = if vertical_bar_on_left {
+            vec2(current_bar_use.x, 0.0)
+        } else {
+            Vec2::ZERO
+        };
         let inner_rect = Rect::from_min_size(available_outer.min + bar_space_on_left, inner_size);
 
         let mut content_max_size = inner_size;
@@ -874,13 +923,19 @@ impl ScrollArea {
         let content_max_rect = Rect::from_min_size(inner_rect.min - state.offset, content_max_size);
 
         // Round to pixels to avoid widgets appearing to "float" when scrolling fractional amounts:
-        let content_max_rect = content_max_rect.round_to_pixels(ui.pixels_per_point()).round_ui();
+        let content_max_rect = content_max_rect
+            .round_to_pixels(ui.pixels_per_point())
+            .round_ui();
 
         // Is there an enclosing scroll area? If so, we let the scroll wheel chain to it
         // when we're at the edge.
         let has_scrolling_ancestor = has_scrolling_ancestor(ui);
 
-        let mut content_ui = ui.new_child(UiBuilder::new().ui_stack_info(UiStackInfo::new(UiKind::ScrollArea)).max_rect(content_max_rect));
+        let mut content_ui = ui.new_child(
+            UiBuilder::new()
+                .ui_stack_info(UiStackInfo::new(UiKind::ScrollArea))
+                .max_rect(content_max_rect),
+        );
 
         {
             // Clip the content, but only when we really need to:
@@ -911,16 +966,23 @@ impl ScrollArea {
             viewport_extent: inner_size[d],
             style: KineticScrollStyle {
                 // Only rubber-band along axes that actually have something to scroll:
-                rubber_band: kinetic_style.rubber_band && direction_enabled[d] && state.content_is_too_large[d],
+                rubber_band: kinetic_style.rubber_band
+                    && direction_enabled[d]
+                    && state.content_is_too_large[d],
                 ..kinetic_style
             },
         });
 
-        let background_drag_response = if scroll_source.drag.enabled(ui.ctx()) && ui.is_enabled() && state.content_is_too_large.any() {
+        let background_drag_response = if scroll_source.drag.enabled(ui.ctx())
+            && ui.is_enabled()
+            && state.content_is_too_large.any()
+        {
             // Drag contents to scroll (for touch screens mostly).
             // We must do this BEFORE adding content to the `ScrollArea`,
             // or we will steal input from the widgets we contain.
-            let content_response_option = state.interact_rect.map(|rect| ui.interact(rect, id.with("area"), Sense::DRAG));
+            let content_response_option = state
+                .interact_rect
+                .map(|rect| ui.interact(rect, id.with("area"), Sense::DRAG));
 
             // Set the desired mouse cursors.
             if let Some(response) = &content_response_option {
@@ -940,7 +1002,10 @@ impl ScrollArea {
             None
         };
 
-        if background_drag_response.as_ref().is_some_and(|response| response.dragged()) {
+        if background_drag_response
+            .as_ref()
+            .is_some_and(|response| response.dragged())
+        {
             let pointer_delta = ui.input(|input| input.pointer.delta());
             for d in 0..2 {
                 // An explicit offset wins over a continuing drag on that axis: the drag
@@ -957,20 +1022,28 @@ impl ScrollArea {
             }
         } else {
             // Apply the cursor velocity to the scroll area when the user releases the drag.
-            if background_drag_response.as_ref().is_some_and(|response| response.drag_stopped()) {
+            if background_drag_response
+                .as_ref()
+                .is_some_and(|response| response.drag_stopped())
+            {
                 let pointer_velocity = ui.input(|input| input.pointer.velocity());
                 for d in 0..2 {
                     // Offset has an inverted coordinate system compared to the pointer.
                     // Don't re-inject the release velocity on an explicitly positioned
                     // axis, or the next frame would coast away from that position.
-                    state.vel[d] = if direction_enabled[d] && requested_offset[d].is_none() { -pointer_velocity[d] } else { 0.0 };
+                    state.vel[d] = if direction_enabled[d] && requested_offset[d].is_none() {
+                        -pointer_velocity[d]
+                    } else {
+                        0.0
+                    };
                 }
             }
 
             // While the fingers are still on the trackpad,
             // hold the overscroll instead of springing back, like macOS does.
             // The wheel events are applied in `end`.
-            let fingers_on_trackpad = ui.input(|i| i.scroll_source()) == Some(MouseWheelSource::Trackpad);
+            let fingers_on_trackpad =
+                ui.input(|i| i.scroll_source()) == Some(MouseWheelSource::Trackpad);
             let hold_overscroll = fingers_on_trackpad && ui.rect_contains_pointer(inner_rect);
 
             for d in 0..2 {
@@ -1004,9 +1077,15 @@ impl ScrollArea {
                     state.offset_target[d] = None;
                 } else {
                     // Move towards target
-                    let t = emath::interpolation_factor(scroll_target.animation_time_span, ui.input(|i| i.time), dt, emath::ease_in_ease_out);
+                    let t = emath::interpolation_factor(
+                        scroll_target.animation_time_span,
+                        ui.input(|i| i.time),
+                        dt,
+                        emath::ease_in_ease_out,
+                    );
                     if t < 1.0 {
-                        state.offset[d] = emath::lerp(state.offset[d]..=scroll_target.target_offset, t);
+                        state.offset[d] =
+                            emath::lerp(state.offset[d]..=scroll_target.target_offset, t);
                         ctx.request_repaint();
                     } else {
                         // Arrived
@@ -1017,7 +1096,9 @@ impl ScrollArea {
             }
         }
 
-        let saved_scroll_target = content_ui.ctx().pass_state_mut(|state| core::mem::take(&mut state.scroll_target));
+        let saved_scroll_target = content_ui
+            .ctx()
+            .pass_state_mut(|state| core::mem::take(&mut state.scroll_target));
 
         Prepared {
             id,
@@ -1048,7 +1129,11 @@ impl ScrollArea {
     /// Show the [`ScrollArea`], and add the contents to the viewport.
     ///
     /// If the inner area can be very long, consider using [`Self::show_rows`] instead.
-    pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+    pub fn show<R>(
+        self,
+        ui: &mut Ui,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> ScrollAreaOutput<R> {
         self.show_viewport_dyn(ui, Box::new(|ui, _viewport| add_contents(ui)))
     }
 
@@ -1105,21 +1190,42 @@ impl ScrollArea {
     ///
     /// `add_contents` is given the viewport rectangle, which is the relative view of the content.
     /// So if the passed rect has min = zero, then show the top left content (the user has not scrolled).
-    pub fn show_viewport<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, Rect) -> R) -> ScrollAreaOutput<R> {
+    pub fn show_viewport<R>(
+        self,
+        ui: &mut Ui,
+        add_contents: impl FnOnce(&mut Ui, Rect) -> R,
+    ) -> ScrollAreaOutput<R> {
         self.show_viewport_dyn(ui, Box::new(add_contents))
     }
 
-    fn show_viewport_dyn<'c, R>(self, ui: &mut Ui, add_contents: Box<dyn FnOnce(&mut Ui, Rect) -> R + 'c>) -> ScrollAreaOutput<R> {
-        let margin = self.content_margin.unwrap_or_else(|| ui.spacing().scroll.content_margin);
+    fn show_viewport_dyn<'c, R>(
+        self,
+        ui: &mut Ui,
+        add_contents: Box<dyn FnOnce(&mut Ui, Rect) -> R + 'c>,
+    ) -> ScrollAreaOutput<R> {
+        let margin = self
+            .content_margin
+            .unwrap_or_else(|| ui.spacing().scroll.content_margin);
 
         let mut prepared = self.begin(ui);
         let id = prepared.id;
         let inner_rect = prepared.inner_rect;
 
-        let inner = crate::Frame::NONE.inner_margin(margin).show(&mut prepared.content_ui, |ui| add_contents(ui, prepared.viewport)).inner;
+        let inner = crate::Frame::NONE
+            .inner_margin(margin)
+            .show(&mut prepared.content_ui, |ui| {
+                add_contents(ui, prepared.viewport)
+            })
+            .inner;
 
         let (content_size, state) = prepared.end(ui);
-        ScrollAreaOutput { inner, id, state, content_size, inner_rect }
+        ScrollAreaOutput {
+            inner,
+            id,
+            state,
+            content_size,
+            inner_rect,
+        }
     }
 }
 
@@ -1155,23 +1261,34 @@ impl Prepared {
 
         // An explicit offset counts as an adjustment, so `stick_to_end` below cannot
         // pull the stored position away from it.
-        let mut had_explicit_scroll_adjustment = Vec2b::new(requested_offset[0].is_some(), requested_offset[1].is_some());
+        let mut had_explicit_scroll_adjustment =
+            Vec2b::new(requested_offset[0].is_some(), requested_offset[1].is_some());
 
         for d in 0..2 {
             // We always take both scroll targets regardless of which scroll axes are enabled. This
             // is to avoid them leaking to other scroll areas.
-            let scroll_target = content_ui.ctx().pass_state_mut(|state| state.scroll_target[d].take());
+            let scroll_target = content_ui
+                .ctx()
+                .pass_state_mut(|state| state.scroll_target[d].take());
 
             if direction_enabled[d] {
-                let (scroll_delta, scroll_animation) =
-                    content_ui.ctx().pass_state_mut(|state| (core::mem::take(&mut state.scroll_delta.0[d]), state.scroll_delta.1));
+                let (scroll_delta, scroll_animation) = content_ui.ctx().pass_state_mut(|state| {
+                    (
+                        core::mem::take(&mut state.scroll_delta.0[d]),
+                        state.scroll_delta.1,
+                    )
+                });
 
                 // PassState::scroll_delta is inverted from the way we apply the delta, so we need to negate it.
                 let mut delta = -scroll_delta;
                 let mut animation = scroll_animation;
 
                 if let Some(target) = scroll_target {
-                    let pass_state::ScrollTarget { range, align, animation: animation_update } = target;
+                    let pass_state::ScrollTarget {
+                        range,
+                        align,
+                        animation: animation_update,
+                    } = target;
                     let min = content_ui.min_rect().min[d];
                     let clip_rect = content_ui.clip_rect();
                     let visible_range = min..=min + clip_rect.size()[d];
@@ -1183,7 +1300,8 @@ impl Prepared {
                     let delta_update = if let Some(align) = align {
                         let center_factor = align.to_factor();
 
-                        let offset = lerp(range, center_factor) - lerp(visible_range, center_factor);
+                        let offset =
+                            lerp(range, center_factor) - lerp(visible_range, center_factor);
 
                         // Depending on the alignment we need to add or subtract the spacing
                         spacing *= remap(center_factor, 0.0..=1.0, -1.0..=1.0);
@@ -1214,9 +1332,12 @@ impl Prepared {
                     } else {
                         // The further we scroll, the more time we take.
                         let now = ui.input(|i| i.time);
-                        let animation_duration = (delta.abs() / animation.points_per_second).clamp(animation.duration.min, animation.duration.max);
-                        state.offset_target[d] =
-                            Some(ScrollingToTarget { animation_time_span: (now, now + animation_duration as f64), target_offset });
+                        let animation_duration = (delta.abs() / animation.points_per_second)
+                            .clamp(animation.duration.min, animation.duration.max);
+                        state.offset_target[d] = Some(ScrollingToTarget {
+                            animation_time_span: (now, now + animation_duration as f64),
+                            target_offset,
+                        });
                     }
                     ui.request_repaint();
                 }
@@ -1242,9 +1363,9 @@ impl Prepared {
 
             for d in 0..2 {
                 inner_size[d] = match (direction_enabled[d], auto_shrink[d]) {
-                    (true, true) => inner_size[d].min(content_size[d]),   // shrink scroll area if content is small
-                    (true, false) => inner_size[d],                       // let scroll area be larger than content; fill with blank space
-                    (false, true) => content_size[d],                     // Follow the content (expand/contract to fit it).
+                    (true, true) => inner_size[d].min(content_size[d]), // shrink scroll area if content is small
+                    (true, false) => inner_size[d], // let scroll area be larger than content; fill with blank space
+                    (false, true) => content_size[d], // Follow the content (expand/contract to fit it).
                     (false, false) => inner_size[d].max(content_size[d]), // Expand to fit content
                 };
             }
@@ -1252,10 +1373,18 @@ impl Prepared {
             Rect::from_min_size(inner_rect.min, inner_size)
         };
 
-        let outer_min = if vertical_bar_on_left { inner_rect.min - vec2(current_bar_use.x, 0.0) } else { inner_rect.min };
+        let outer_min = if vertical_bar_on_left {
+            inner_rect.min - vec2(current_bar_use.x, 0.0)
+        } else {
+            inner_rect.min
+        };
         let outer_rect = Rect::from_min_size(outer_min, inner_rect.size() + current_bar_use);
 
-        let limit_rect = if ui.spacing().scroll.floating { outer_rect } else { inner_rect };
+        let limit_rect = if ui.spacing().scroll.floating {
+            outer_rect
+        } else {
+            inner_rect
+        };
 
         let content_is_too_large = Vec2b::new(
             direction_enabled[0] && (limit_rect.width().ceil() < content_size.x),
@@ -1265,12 +1394,20 @@ impl Prepared {
         let max_offset = content_size - inner_rect.size();
 
         // Drag-to-scroll?
-        let is_dragging_background = background_drag_response.as_ref().is_some_and(|r| r.dragged());
+        let is_dragging_background = background_drag_response
+            .as_ref()
+            .is_some_and(|r| r.dragged());
 
-        let is_hovering_outer_rect = ui.rect_contains_pointer(outer_rect) && ui.ctx().dragged_id().is_none() || is_dragging_background;
+        let is_hovering_outer_rect = ui.rect_contains_pointer(outer_rect)
+            && ui.ctx().dragged_id().is_none()
+            || is_dragging_background;
 
-        if scroll_source.mouse_wheel && ui.is_enabled() && (ui.rect_contains_pointer(outer_rect) || is_dragging_background) {
-            let always_scroll_enabled_direction = ui.style().always_scroll_the_only_direction && direction_enabled[0] != direction_enabled[1];
+        if scroll_source.mouse_wheel
+            && ui.is_enabled()
+            && (ui.rect_contains_pointer(outer_rect) || is_dragging_background)
+        {
+            let always_scroll_enabled_direction = ui.style().always_scroll_the_only_direction
+                && direction_enabled[0] != direction_enabled[1];
             let scroll_source = ui.input(|i| i.scroll_source());
 
             for d in 0..2 {
@@ -1348,7 +1485,8 @@ impl Prepared {
         for d in 0..2 {
             // maybe force increase in offset to keep scroll stuck to end position,
             // unless this axis had an explicit scroll adjustment.
-            if stick_to_end[d] && state.scroll_stuck_to_end[d] && !had_explicit_scroll_adjustment[d] {
+            if stick_to_end[d] && state.scroll_stuck_to_end[d] && !had_explicit_scroll_adjustment[d]
+            {
                 state.offset[d] = content_size[d] - inner_rect.size()[d];
             }
 
@@ -1384,7 +1522,11 @@ impl Prepared {
             };
             // The cross range of a bar `width` wide at the outer edge.
             let at_outer_edge = |width: f32| {
-                if bar_on_min_side { Rangef::new(outer_edge, outer_edge + width) } else { Rangef::new(outer_edge - width, outer_edge) }
+                if bar_on_min_side {
+                    Rangef::new(outer_edge, outer_edge + width)
+                } else {
+                    Rangef::new(outer_edge - width, outer_edge)
+                }
             };
 
             // The bounding rect of a fully visible bar.
@@ -1399,7 +1541,11 @@ impl Prepared {
                 Rect::from_x_y_ranges(at_outer_edge(full_width), scroll_bar_rect.y_range())
             };
 
-            let sense = if scroll_source.scroll_bar && ui.is_enabled() { Sense::CLICK | Sense::DRAG } else { Sense::hover() };
+            let sense = if scroll_source.scroll_bar && ui.is_enabled() {
+                Sense::CLICK | Sense::DRAG
+            } else {
+                Sense::hover()
+            };
 
             // We always sense interaction with the full width, even if we antimate it growing/shrinking.
             // This is to present a more consistent target for our hit test code,
@@ -1414,9 +1560,15 @@ impl Prepared {
             let cross = if scroll_style.floating {
                 let is_hovering_bar_area = response.hovered() || state.scroll_bar_interaction[d];
 
-                let is_hovering_bar_area_t = ui.ctx().animate_bool_responsive(id.with((d, "bar_hover")), is_hovering_bar_area);
+                let is_hovering_bar_area_t = ui
+                    .ctx()
+                    .animate_bool_responsive(id.with((d, "bar_hover")), is_hovering_bar_area);
 
-                let width = show_factor * lerp(scroll_style.floating_width..=full_width, is_hovering_bar_area_t);
+                let width = show_factor
+                    * lerp(
+                        scroll_style.floating_width..=full_width,
+                        is_hovering_bar_area_t,
+                    );
 
                 at_outer_edge(width)
             } else if bar_on_min_side {
@@ -1431,7 +1583,13 @@ impl Prepared {
                 Rect::from_x_y_ranges(cross, scroll_bar_rect.y_range())
             };
 
-            let from_content = |content| remap_clamp(content, 0.0..=content_size[d], scroll_bar_rect.min[d]..=scroll_bar_rect.max[d]);
+            let from_content = |content| {
+                remap_clamp(
+                    content,
+                    0.0..=content_size[d],
+                    scroll_bar_rect.min[d]..=scroll_bar_rect.max[d],
+                )
+            };
 
             let calculate_handle_rect = |d, offset: &Vec2| {
                 let handle_size = if d == 0 {
@@ -1441,12 +1599,22 @@ impl Prepared {
                 }
                 .max(scroll_style.handle_min_length);
 
-                let handle_start_point = remap_clamp(offset[d], 0.0..=max_offset[d], scroll_bar_rect.min[d]..=(scroll_bar_rect.max[d] - handle_size));
+                let handle_start_point = remap_clamp(
+                    offset[d],
+                    0.0..=max_offset[d],
+                    scroll_bar_rect.min[d]..=(scroll_bar_rect.max[d] - handle_size),
+                );
 
                 if d == 0 {
-                    Rect::from_min_max(pos2(handle_start_point, cross.min), pos2(handle_start_point + handle_size, cross.max))
+                    Rect::from_min_max(
+                        pos2(handle_start_point, cross.min),
+                        pos2(handle_start_point + handle_size, cross.max),
+                    )
                 } else {
-                    Rect::from_min_max(pos2(cross.min, handle_start_point), pos2(cross.max, handle_start_point + handle_size))
+                    Rect::from_min_max(
+                        pos2(cross.min, handle_start_point),
+                        pos2(cross.max, handle_start_point + handle_size),
+                    )
                 }
             };
 
@@ -1455,22 +1623,28 @@ impl Prepared {
             state.scroll_bar_interaction[d] = response.hovered() || response.dragged();
 
             if let Some(pointer_pos) = response.interact_pointer_pos() {
-                let scroll_start_offset_from_top_left = state.scroll_start_offset_from_top_left[d].get_or_insert_with(|| {
-                    if handle_rect.contains(pointer_pos) {
-                        pointer_pos[d] - handle_rect.min[d]
-                    } else {
-                        let handle_top_pos_at_bottom = scroll_bar_rect.max[d] - handle_rect.size()[d];
-                        // Calculate the new handle top position, centering the handle on the mouse.
-                        let new_handle_top_pos =
-                            (pointer_pos[d] - handle_rect.size()[d] * 0.5).clamp(scroll_bar_rect.min[d], handle_top_pos_at_bottom);
-                        pointer_pos[d] - new_handle_top_pos
-                    }
-                });
+                let scroll_start_offset_from_top_left = state.scroll_start_offset_from_top_left[d]
+                    .get_or_insert_with(|| {
+                        if handle_rect.contains(pointer_pos) {
+                            pointer_pos[d] - handle_rect.min[d]
+                        } else {
+                            let handle_top_pos_at_bottom =
+                                scroll_bar_rect.max[d] - handle_rect.size()[d];
+                            // Calculate the new handle top position, centering the handle on the mouse.
+                            let new_handle_top_pos = (pointer_pos[d] - handle_rect.size()[d] * 0.5)
+                                .clamp(scroll_bar_rect.min[d], handle_top_pos_at_bottom);
+                            pointer_pos[d] - new_handle_top_pos
+                        }
+                    });
 
                 let new_handle_top = pointer_pos[d] - *scroll_start_offset_from_top_left;
-                let handle_travel = scroll_bar_rect.min[d]..=(scroll_bar_rect.max[d] - handle_rect.size()[d]);
-                state.offset[d] =
-                    if handle_travel.start() == handle_travel.end() { 0.0 } else { remap(new_handle_top, handle_travel, 0.0..=max_offset[d]) };
+                let handle_travel =
+                    scroll_bar_rect.min[d]..=(scroll_bar_rect.max[d] - handle_rect.size()[d]);
+                state.offset[d] = if handle_travel.start() == handle_travel.end() {
+                    0.0
+                } else {
+                    remap(new_handle_top, handle_travel, 0.0..=max_offset[d])
+                };
 
                 // some manual action taken, scroll not stuck
                 state.scroll_stuck_to_end[d] = false;
@@ -1495,7 +1669,12 @@ impl Prepared {
                 let visuals = if scroll_source.scroll_bar && ui.is_enabled() {
                     // Pick visuals based on interaction with the handle.
                     // Remember that the response is for the whole scroll bar!
-                    let is_hovering_handle = response.hovered() && ui.input(|i| i.pointer.latest_pos().is_some_and(|p| handle_rect.contains(p)));
+                    let is_hovering_handle = response.hovered()
+                        && ui.input(|i| {
+                            i.pointer
+                                .latest_pos()
+                                .is_some_and(|p| handle_rect.contains(p))
+                        });
                     let visuals = ui.visuals();
                     if response.is_pointer_button_down_on() {
                         &visuals.widgets.active
@@ -1512,9 +1691,15 @@ impl Prepared {
                     if response.hovered() || response.dragged() {
                         scroll_style.interact_handle_opacity
                     } else {
-                        let is_hovering_outer_rect_t =
-                            ui.ctx().animate_bool_responsive(id.with((d, "is_hovering_outer_rect")), is_hovering_outer_rect);
-                        lerp(scroll_style.dormant_handle_opacity..=scroll_style.active_handle_opacity, is_hovering_outer_rect_t)
+                        let is_hovering_outer_rect_t = ui.ctx().animate_bool_responsive(
+                            id.with((d, "is_hovering_outer_rect")),
+                            is_hovering_outer_rect,
+                        );
+                        lerp(
+                            scroll_style.dormant_handle_opacity
+                                ..=scroll_style.active_handle_opacity,
+                            is_hovering_outer_rect_t,
+                        )
                     }
                 } else {
                     1.0
@@ -1532,17 +1717,27 @@ impl Prepared {
                     1.0
                 };
 
-                let handle_color = if scroll_style.foreground_color { visuals.fg_stroke.color } else { visuals.bg_fill };
+                let handle_color = if scroll_style.foreground_color {
+                    visuals.fg_stroke.color
+                } else {
+                    visuals.bg_fill
+                };
 
                 // Background:
                 ui.painter().add(epaint::Shape::rect_filled(
                     outer_scroll_bar_rect,
                     visuals.corner_radius,
-                    ui.visuals().extreme_bg_color.gamma_multiply(background_opacity),
+                    ui.visuals()
+                        .extreme_bg_color
+                        .gamma_multiply(background_opacity),
                 ));
 
                 // Handle:
-                ui.painter().add(epaint::Shape::rect_filled(handle_rect, visuals.corner_radius, handle_color.gamma_multiply(handle_opacity)));
+                ui.painter().add(epaint::Shape::rect_filled(
+                    handle_rect,
+                    visuals.corner_radius,
+                    handle_color.gamma_multiply(handle_opacity),
+                ));
             }
         }
 
@@ -1571,8 +1766,12 @@ impl Prepared {
         // Keep explicit target requests from being reclassified as "still stuck" in the same
         // frame, otherwise animated scroll-to requests never get a chance to pull away from the end.
         state.scroll_stuck_to_end = Vec2b::new(
-            !suppress_stuck_recompute[0] && ((state.offset[0] == available_offset[0]) || (stick_to_end[0] && available_offset[0] < 0.0)),
-            !suppress_stuck_recompute[1] && ((state.offset[1] == available_offset[1]) || (stick_to_end[1] && available_offset[1] < 0.0)),
+            !suppress_stuck_recompute[0]
+                && ((state.offset[0] == available_offset[0])
+                    || (stick_to_end[0] && available_offset[0] < 0.0)),
+            !suppress_stuck_recompute[1]
+                && ((state.offset[1] == available_offset[1])
+                    || (stick_to_end[1] && available_offset[1] < 0.0)),
         );
 
         state.show_scroll = show_scroll_this_frame;
@@ -1588,7 +1787,10 @@ impl Prepared {
 /// Paint fade-out gradients at the top and/or bottom of a scroll area to
 /// indicate that more content is available beyond the visible region.
 fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: Vec2) {
-    let crate::style::ScrollFadeStyle { strength, size: fade_size } = ui.spacing().scroll.fade;
+    let crate::style::ScrollFadeStyle {
+        strength,
+        size: fade_size,
+    } = ui.spacing().scroll.fade;
 
     if strength <= 0.0 {
         return;
@@ -1604,8 +1806,15 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
     if 0.0 < offset.y {
         let t = (offset.y / fade_size).clamp(0.0, 1.0) * strength;
         let bg_faded = bg.gamma_multiply(t);
-        let rect = Rect::from_min_max(paint_rect.left_top(), pos2(paint_rect.right(), paint_rect.top() + fade_size));
-        ui.painter().add(Shape::gradient_rect(rect, Direction::TopDown, [bg_faded, Color32::TRANSPARENT]));
+        let rect = Rect::from_min_max(
+            paint_rect.left_top(),
+            pos2(paint_rect.right(), paint_rect.top() + fade_size),
+        );
+        ui.painter().add(Shape::gradient_rect(
+            rect,
+            Direction::TopDown,
+            [bg_faded, Color32::TRANSPARENT],
+        ));
     }
 
     // Bottom fade: animate opacity based on distance from the bottom.
@@ -1613,16 +1822,30 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
     if 0.0 < distance_from_bottom {
         let t = (distance_from_bottom / fade_size).clamp(0.0, 1.0) * strength;
         let bg_faded = bg.gamma_multiply(t);
-        let rect = Rect::from_min_max(pos2(paint_rect.left(), paint_rect.bottom() - fade_size), paint_rect.right_bottom());
-        ui.painter().add(Shape::gradient_rect(rect, Direction::BottomUp, [bg_faded, Color32::TRANSPARENT]));
+        let rect = Rect::from_min_max(
+            pos2(paint_rect.left(), paint_rect.bottom() - fade_size),
+            paint_rect.right_bottom(),
+        );
+        ui.painter().add(Shape::gradient_rect(
+            rect,
+            Direction::BottomUp,
+            [bg_faded, Color32::TRANSPARENT],
+        ));
     }
 
     // Left fade: animate opacity based on how far we've scrolled right.
     if 0.0 < offset.x {
         let t = (offset.x / fade_size).clamp(0.0, 1.0) * strength;
         let bg_faded = bg.gamma_multiply(t);
-        let rect = Rect::from_min_max(paint_rect.left_top(), pos2(paint_rect.left() + fade_size, paint_rect.bottom()));
-        ui.painter().add(Shape::gradient_rect(rect, Direction::LeftToRight, [bg_faded, Color32::TRANSPARENT]));
+        let rect = Rect::from_min_max(
+            paint_rect.left_top(),
+            pos2(paint_rect.left() + fade_size, paint_rect.bottom()),
+        );
+        ui.painter().add(Shape::gradient_rect(
+            rect,
+            Direction::LeftToRight,
+            [bg_faded, Color32::TRANSPARENT],
+        ));
     }
 
     // Right fade: animate opacity based on distance from the right edge.
@@ -1630,25 +1853,44 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
     if 0.0 < distance_from_right {
         let t = (distance_from_right / fade_size).clamp(0.0, 1.0) * strength;
         let bg_faded = bg.gamma_multiply(t);
-        let rect = Rect::from_min_max(pos2(paint_rect.right() - fade_size, paint_rect.top()), paint_rect.right_bottom());
-        ui.painter().add(Shape::gradient_rect(rect, Direction::RightToLeft, [bg_faded, Color32::TRANSPARENT]));
+        let rect = Rect::from_min_max(
+            pos2(paint_rect.right() - fade_size, paint_rect.top()),
+            paint_rect.right_bottom(),
+        );
+        ui.painter().add(Shape::gradient_rect(
+            rect,
+            Direction::RightToLeft,
+            [bg_faded, Color32::TRANSPARENT],
+        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, RawInput, TouchPhase, style::ScrollStyle};
+    use crate::{
+        Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, RawInput, TouchPhase,
+        style::ScrollStyle,
+    };
 
     #[test]
     fn clamped_offset() {
-        let state = State { offset: Vec2::new(-10.0, 150.0), max_offset: Vec2::new(-20.0, 100.0), ..Default::default() };
+        let state = State {
+            offset: Vec2::new(-10.0, 150.0),
+            max_offset: Vec2::new(-20.0, 100.0),
+            ..Default::default()
+        };
         assert_eq!(state.clamped_offset(), Vec2::new(0.0, 100.0));
         assert_eq!(state.overscroll(), Vec2::new(-10.0, 50.0));
     }
 
     fn frame_input(time: f64, events: Vec<Event>) -> RawInput {
-        RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), events, ..Default::default() }
+        RawInput {
+            time: Some(time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))),
+            events,
+            ..Default::default()
+        }
     }
 
     /// Run one frame of a 200×200 scroll area that fills `size` with content.
@@ -1662,7 +1904,13 @@ mod tests {
         let mut result = None;
         ctx.run_ui(input, |ui| {
             ui.spacing_mut().scroll.kinetic.rubber_band = true;
-            let scroll = configure(ScrollArea::both().id_salt("explicit-offset").auto_shrink(false).max_width(200.0).max_height(200.0));
+            let scroll = configure(
+                ScrollArea::both()
+                    .id_salt("explicit-offset")
+                    .auto_shrink(false)
+                    .max_width(200.0)
+                    .max_height(200.0),
+            );
             let out = scroll.show_viewport(ui, |ui, viewport| {
                 ui.set_min_size(size);
                 add_contents(ui, viewport);
@@ -1689,14 +1937,25 @@ mod tests {
 
     fn pointer_frame(time: f64, pos: Pos2, pressed: Option<bool>) -> RawInput {
         let event = match pressed {
-            Some(pressed) => Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE },
+            Some(pressed) => Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
             None => Event::PointerMoved(pos),
         };
         frame_input(time, vec![event])
     }
 
     fn drag_frame(ctx: &Context, input: RawInput, size: Vec2) -> (Id, State, Vec2) {
-        run_scroll_frame(ctx, input, size, |scroll| scroll.scroll_source(ScrollSource::DRAG), |_, _| {})
+        run_scroll_frame(
+            ctx,
+            input,
+            size,
+            |scroll| scroll.scroll_source(ScrollSource::DRAG),
+            |_, _| {},
+        )
     }
 
     #[test]
@@ -1706,7 +1965,11 @@ mod tests {
         let desired = vec2(1800.0, 1800.0);
         let (_, state, painted) = explicit_offset_frame(&ctx, Some(desired), vec2(3000.0, 3000.0));
         assert_eq!(painted, desired);
-        assert_eq!(state.unclamped_offset(), desired, "last frame's smaller bounds must not spring back a new programmatic offset");
+        assert_eq!(
+            state.unclamped_offset(),
+            desired,
+            "last frame's smaller bounds must not spring back a new programmatic offset"
+        );
         for _ in 0..3 {
             let (_, state, painted) = explicit_offset_frame(&ctx, None, vec2(3000.0, 3000.0));
             assert_eq!(state.unclamped_offset(), desired);
@@ -1735,7 +1998,10 @@ mod tests {
     fn explicit_offset_cancels_previous_scroll_target() {
         let ctx = Context::default();
         let (id, mut state, _) = explicit_offset_frame(&ctx, None, vec2(3000.0, 3000.0));
-        state.offset_target[1] = Some(ScrollingToTarget { animation_time_span: (0.0, 1.0), target_offset: 2000.0 });
+        state.offset_target[1] = Some(ScrollingToTarget {
+            animation_time_span: (0.0, 1.0),
+            target_offset: 2000.0,
+        });
         state.store(&ctx, id);
         let desired = vec2(800.0, 800.0);
         let (_, state, painted) = explicit_offset_frame(&ctx, Some(desired), vec2(3000.0, 3000.0));
@@ -1752,16 +2018,22 @@ mod tests {
         state.vel = vec2(1000.0, 1000.0);
         state.store(&ctx, id);
         let mut result = None;
-        ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), ..Default::default() }, |ui| {
-            let out = ScrollArea::both()
-                .id_salt("explicit-offset")
-                .auto_shrink(false)
-                .max_width(200.0)
-                .max_height(200.0)
-                .horizontal_scroll_offset(800.0)
-                .show(ui, |ui| ui.set_min_size(vec2(3000.0, 3000.0)));
-            result = Some(out.state);
-        })
+        ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))),
+                ..Default::default()
+            },
+            |ui| {
+                let out = ScrollArea::both()
+                    .id_salt("explicit-offset")
+                    .auto_shrink(false)
+                    .max_width(200.0)
+                    .max_height(200.0)
+                    .horizontal_scroll_offset(800.0)
+                    .show(ui, |ui| ui.set_min_size(vec2(3000.0, 3000.0)));
+                result = Some(out.state);
+            },
+        )
         .drop_without_applying_deltas();
         let state = result.expect("one UI pass");
         assert_eq!(state.unclamped_offset().x, 800.0);
@@ -1776,25 +2048,37 @@ mod tests {
         let size = vec2(3000.0, 3000.0);
         let stick = |scroll: ScrollArea| scroll.stick_to_bottom(true).stick_to_right(true);
 
-        let (_, state, _) = run_scroll_frame(&ctx, frame_input(0.0, vec![]), size, stick, |_, _| {});
+        let (_, state, _) =
+            run_scroll_frame(&ctx, frame_input(0.0, vec![]), size, stick, |_, _| {});
         assert_eq!(state.unclamped_offset(), vec2(2800.0, 2800.0));
 
         // Explicitly moving the horizontal axis away from the end must win over
         // `stick_to_right`, while the untouched vertical axis stays stuck.
-        let (_, state, painted) =
-            run_scroll_frame(&ctx, frame_input(0.1, vec![]), size, |scroll| stick(scroll).horizontal_scroll_offset(800.0), |_, _| {});
+        let (_, state, painted) = run_scroll_frame(
+            &ctx,
+            frame_input(0.1, vec![]),
+            size,
+            |scroll| stick(scroll).horizontal_scroll_offset(800.0),
+            |_, _| {},
+        );
         assert_eq!(painted, vec2(800.0, 2800.0));
         assert_eq!(state.unclamped_offset(), vec2(800.0, 2800.0));
         assert!(!state.scroll_stuck_to_end[0]);
         assert!(state.scroll_stuck_to_end[1]);
 
         // The escape must persist on following frames, still without affecting vertical stickiness.
-        let (_, state, _) = run_scroll_frame(&ctx, frame_input(0.2, vec![]), size, stick, |_, _| {});
+        let (_, state, _) =
+            run_scroll_frame(&ctx, frame_input(0.2, vec![]), size, stick, |_, _| {});
         assert_eq!(state.unclamped_offset(), vec2(800.0, 2800.0));
 
         // And the vertical axis can escape independently too.
-        let (_, state, painted) =
-            run_scroll_frame(&ctx, frame_input(0.3, vec![]), size, |scroll| stick(scroll).vertical_scroll_offset(800.0), |_, _| {});
+        let (_, state, painted) = run_scroll_frame(
+            &ctx,
+            frame_input(0.3, vec![]),
+            size,
+            |scroll| stick(scroll).vertical_scroll_offset(800.0),
+            |_, _| {},
+        );
         assert_eq!(painted, vec2(800.0, 800.0));
         assert_eq!(state.unclamped_offset(), vec2(800.0, 800.0));
         assert!(!state.scroll_stuck_to_end.any());
@@ -1807,15 +2091,30 @@ mod tests {
         let (id, mut state, _) = explicit_offset_frame(&ctx, None, size);
         state.offset = vec2(500.0, 500.0);
         state.offset_target = [
-            Some(ScrollingToTarget { animation_time_span: (0.0, 1.0), target_offset: 2000.0 }),
-            Some(ScrollingToTarget { animation_time_span: (0.0, 1.0), target_offset: 2000.0 }),
+            Some(ScrollingToTarget {
+                animation_time_span: (0.0, 1.0),
+                target_offset: 2000.0,
+            }),
+            Some(ScrollingToTarget {
+                animation_time_span: (0.0, 1.0),
+                target_offset: 2000.0,
+            }),
         ];
         state.store(&ctx, id);
 
-        let (_, state, _) = run_scroll_frame(&ctx, frame_input(0.1, vec![]), size, |scroll| scroll.horizontal_scroll_offset(800.0), |_, _| {});
+        let (_, state, _) = run_scroll_frame(
+            &ctx,
+            frame_input(0.1, vec![]),
+            size,
+            |scroll| scroll.horizontal_scroll_offset(800.0),
+            |_, _| {},
+        );
         assert_eq!(state.unclamped_offset().x, 800.0);
         assert!(state.offset_target[0].is_none());
-        assert!(state.offset_target[1].is_some(), "the untouched axis keeps its animation");
+        assert!(
+            state.offset_target[1].is_some(),
+            "the untouched axis keeps its animation"
+        );
         assert!(state.unclamped_offset().y > 500.0);
         assert!(!state.scroll_stuck_to_end.any());
     }
@@ -1839,12 +2138,19 @@ mod tests {
             &ctx,
             pointer_frame(0.06, pos2(80.0, 80.0), None),
             grown,
-            |scroll| scroll.scroll_source(ScrollSource::DRAG).vertical_scroll_offset(900.0),
+            |scroll| {
+                scroll
+                    .scroll_source(ScrollSource::DRAG)
+                    .vertical_scroll_offset(900.0)
+            },
             |_, _| {},
         );
         assert_eq!(painted.y, 900.0);
         assert_eq!(state.unclamped_offset().y, 900.0);
-        assert!(state.unclamped_offset().x > 0.0, "the unrequested axis still follows the drag");
+        assert!(
+            state.unclamped_offset().x > 0.0,
+            "the unrequested axis still follows the drag"
+        );
     }
 
     #[test]
@@ -1865,14 +2171,31 @@ mod tests {
             &ctx,
             pointer_frame(0.10, pos2(70.0, 40.0), Some(false)),
             size,
-            |scroll| scroll.scroll_source(ScrollSource::DRAG).horizontal_scroll_offset(800.0),
+            |scroll| {
+                scroll
+                    .scroll_source(ScrollSource::DRAG)
+                    .horizontal_scroll_offset(800.0)
+            },
             |_, _| {},
         );
         assert_eq!(released.unclamped_offset().x, 800.0);
-        assert_eq!(released.velocity().x, 0.0, "release velocity must not be re-injected on the explicitly positioned axis");
-        assert!(released.velocity().y > 0.0, "the unrequested axis still inherits the release velocity");
+        assert_eq!(
+            released.velocity().x,
+            0.0,
+            "release velocity must not be re-injected on the explicitly positioned axis"
+        );
+        assert!(
+            released.velocity().y > 0.0,
+            "the unrequested axis still inherits the release velocity"
+        );
 
-        let (_, next, _) = run_scroll_frame(&ctx, frame_input(0.12, vec![]), size, |scroll| scroll.scroll_source(ScrollSource::DRAG), |_, _| {});
+        let (_, next, _) = run_scroll_frame(
+            &ctx,
+            frame_input(0.12, vec![]),
+            size,
+            |scroll| scroll.scroll_source(ScrollSource::DRAG),
+            |_, _| {},
+        );
         assert_eq!(next.unclamped_offset().x, 800.0);
         assert!(next.unclamped_offset().y > released.unclamped_offset().y);
     }
@@ -1889,11 +2212,18 @@ mod tests {
             size,
             |scroll| scroll.scroll_offset(vec2(800.0, 800.0)).animated(false),
             |ui, _| {
-                ui.scroll_to_rect(Rect::from_min_size(pos2(0.0, 1000.0), vec2(10.0, 10.0)), None);
+                ui.scroll_to_rect(
+                    Rect::from_min_size(pos2(0.0, 1000.0), vec2(10.0, 10.0)),
+                    None,
+                );
             },
         );
         assert_eq!(state.unclamped_offset().x, 800.0);
-        assert!(state.unclamped_offset().y > 1500.0, "a scroll target created in the same frame still applies: {}", state.unclamped_offset().y);
+        assert!(
+            state.unclamped_offset().y > 1500.0,
+            "a scroll target created in the same frame still applies: {}",
+            state.unclamped_offset().y
+        );
         assert!(state.offset_target.iter().all(Option::is_none));
     }
 
@@ -1927,21 +2257,33 @@ mod tests {
             modifiers: Modifiers::NONE,
         };
         let input = frame_input(0.1, vec![Event::PointerMoved(pos2(50.0, 50.0)), wheel]);
-        let (_, state, _) = run_scroll_frame(&ctx, input, size, |scroll| scroll.scroll_offset(vec2(800.0, 800.0)), |_, _| {});
+        let (_, state, _) = run_scroll_frame(
+            &ctx,
+            input,
+            size,
+            |scroll| scroll.scroll_offset(vec2(800.0, 800.0)),
+            |_, _| {},
+        );
         assert_eq!(state.unclamped_offset().x, 800.0);
-        assert!(state.unclamped_offset().y > 800.0, "a wheel event in the same frame still scrolls: {}", state.unclamped_offset().y);
+        assert!(
+            state.unclamped_offset().y > 800.0,
+            "a wheel event in the same frame still scrolls: {}",
+            state.unclamped_offset().y
+        );
     }
 
     #[test]
     fn out_of_range_explicit_offset_clamps_the_stored_state() {
         let ctx = Context::default();
-        let (_, state, _) = explicit_offset_frame(&ctx, Some(vec2(2500.0, 2500.0)), vec2(3000.0, 3000.0));
+        let (_, state, _) =
+            explicit_offset_frame(&ctx, Some(vec2(2500.0, 2500.0)), vec2(3000.0, 3000.0));
         assert_eq!(state.unclamped_offset(), vec2(2500.0, 2500.0));
 
         // Content shrinks under an over-large request. The begin pass paints at the
         // request (pre-existing begin/end mismatch), but the stored state is clamped to
         // the new bounds and classified per axis.
-        let (_, state, painted) = explicit_offset_frame(&ctx, Some(vec2(2500.0, -100.0)), vec2(500.0, 500.0));
+        let (_, state, painted) =
+            explicit_offset_frame(&ctx, Some(vec2(2500.0, -100.0)), vec2(500.0, 500.0));
         assert_eq!(painted, vec2(2500.0, -100.0));
         assert_eq!(state.unclamped_offset(), vec2(300.0, 0.0));
         assert_eq!(state.overscroll(), Vec2::ZERO);
@@ -1970,23 +2312,31 @@ mod tests {
             style.spacing.scroll = scroll_style;
         });
         let mut output = None;
-        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), ..Default::default() };
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))),
+            ..Default::default()
+        };
         for _ in 0..3 {
             ctx.run_ui(input.clone(), |ui| {
-                output =
-                    Some(ScrollArea::vertical().auto_shrink(false).max_height(200.0).scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible).show(
-                        ui,
-                        |ui| {
+                output = Some(
+                    ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .max_height(200.0)
+                        .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                        .show(ui, |ui| {
                             for _ in 0..50 {
                                 ui.label("Line");
                             }
-                        },
-                    ));
+                        }),
+                );
             })
             .drop_without_applying_deltas();
         }
         let output = output.expect("The scroll area was not shown");
-        let bar = ctx.read_response(output.id.with(1_usize)).expect("No vertical scroll bar").rect;
+        let bar = ctx
+            .read_response(output.id.with(1_usize))
+            .expect("No vertical scroll bar")
+            .rect;
         (output.inner_rect, bar)
     }
 
