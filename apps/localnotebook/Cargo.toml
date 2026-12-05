@@ -21,6 +21,7 @@ craft-palette = { workspace = true }
 craft-mcp = { workspace = true }
 craft-update = { workspace = true }
 craft-window = { workspace = true }
+craft-platform = { workspace = true }
 craft-desktop-theme = { workspace = true }
 # Calendar days for the note calendar and the template placeholders.
 chrono = { workspace = true }
