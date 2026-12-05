@@ -8,6 +8,7 @@ mod ico;
 mod layers;
 mod qa;
 mod version;
+mod wix_check;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -20,6 +21,8 @@ commands:
                   layers, cargo-deny and the local-libs mirrors (deny/mirror skipped, with a note, when
                   cargo-deny or bash is missing)
   assets          every image/icon/font file is attributed in assets/ATTRIBUTION.md; no Adobe assets
+  wix             the Windows installer sources still build with WiX (local-libs wix-check;
+                  Windows only; also first in `ci`)
   fmt             fmt --check for the workspace's own packages (never the vendored trees in libs/)
   ico <out.ico> <in.png>...
                   pack square PNGs (<= 256 px) into a Windows .ico (see packaging/icons.sh)
@@ -44,7 +47,8 @@ fn main() -> ExitCode {
         Some("layers") => cmd_layers(),
         Some("assets") => assets::run(&root()),
         Some("fmt") => cmd_fmt(),
-        Some("ci") => cmd_ci(),
+        Some("ci") => wix_check::around(cmd_ci),
+        Some("wix") => wix_check::run(),
         Some("qa-vault") => qa::vault(rest.first().copied()),
         Some("qa-shots") => qa::shots(rest.first().copied()),
         Some("qa-sample") => qa::sample(rest.first().copied()),

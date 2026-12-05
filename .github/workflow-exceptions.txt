@@ -1,0 +1,113 @@
+# Differences from the local-app-template workflows (ci.yml, release.yml) that this app keeps on purpose.
+# Checked by check-workflows.py (dev-notes, Styx-Studios-Crates/scripts): any other difference is an error.
+# Change a workflow -> run `check-workflows.py --write <app>` and give every new block its reason.
+# "subst" lines rename the template's placeholders; each "@@ file | reason" block is one diff hunk
+# ("-" template, "+" this app, " " context).
+
+subst com.localapp.app => com.localobsidian.app
+subst localapp => localnotebook
+subst LOCALAPP => LOCALNOTEBOOK
+subst Local App => Local Notebook
+extra .github/workflows/android-ci.yml | the Android app (android/) has its own CI
+
+@@ ci.yml | the Android app has its own CI (android-ci.yml)
+     branches: [main, master, "claude/**"]
++    # O Android (android/) tem o CI próprio, o android-ci.yml.
++    paths-ignore: ["android/**", ".github/workflows/android-*.yml"]
+   pull_request:
++    paths-ignore: ["android/**", ".github/workflows/android-*.yml"]
+   workflow_dispatch:
+
+@@ ci.yml | Check runs in 9-13 min
+     runs-on: ${{ matrix.os }}
+-    timeout-minutes: 60
++    timeout-minutes: 30
+     steps:
+
+@@ release.yml | describes the Android APK this release also ships
+ # Tag vX.Y.Z -> builds Windows (MSI + portable) and Linux (AppImage, deb, rpm, tar.gz),
+-# packages Arch from the tarball and publishes everything to the tag's GitHub Release.
++# empacota o Arch a partir do tarball, builda o APK assinado do Android (mesma versão do desktop,
++# conferida contra a tag) e publica tudo na mesma GitHub Release da tag, que é a `latest`.
+ #
+
+@@ release.yml | signed Android APK built and published with the desktop release
+ 
++  android:
++    runs-on: ubuntu-latest
++    timeout-minutes: 45
++    defaults:
++      run:
++        working-directory: android
++    steps:
++      - uses: actions/checkout@<ref>
++        with:
++          persist-credentials: false
++
++      - name: Setup JDK 17
++        uses: actions/setup-java@<ref>
++        with:
++          distribution: temurin
++          java-version: 17
++
++      - name: Setup Gradle
++        uses: gradle/actions/setup-gradle@<ref>
++
++      # Reconstrói a keystore e o keystore.properties a partir de 2 Secrets:
++      #   KEYSTORE_B64            = base64 do openobsidian-release.jks
++      #   KEYSTORE_PROPERTIES_B64 = base64 do keystore.properties (senhas já corretas)
++      # A linha storeFile é forçada para o nome do .jks recriado aqui (evita path absoluto de
++      # Windows que não existe no runner Linux). A chave precisa ser a MESMA das releases
++      # anteriores, senão o APK não instala por cima da versão publicada.
++      - name: Restaurar keystore de assinatura
++        env:
++          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
++          KEYSTORE_PROPERTIES_B64: ${{ secrets.KEYSTORE_PROPERTIES_B64 }}
++        run: |
++          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PROPERTIES_B64" ]; then
++            echo "::error::Faltam os Secrets KEYSTORE_B64 e/ou KEYSTORE_PROPERTIES_B64. Cadastre em Settings → Secrets and variables → Actions e rode de novo."
++            exit 1
++          fi
++          echo "$KEYSTORE_B64" | base64 -d > openobsidian-release.jks
++          echo "$KEYSTORE_PROPERTIES_B64" | base64 -d | grep -v '^storeFile=' > keystore.properties
++          echo "storeFile=openobsidian-release.jks" >> keystore.properties
++
++      # O atualizador do app compara a tag da release com a versão instalada: tag e versionName
++      # têm que ser a mesma (`cargo xtask version set X.Y.Z` escreve os dois).
++      - name: Conferir tag x versionName
++        if: startsWith(github.ref, 'refs/tags/')
++        run: |
++          VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
++          if [ "v$VN" != "$GITHUB_REF_NAME" ]; then
++            echo "::error::A tag $GITHUB_REF_NAME não bate com o versionName v$VN do Android."
++            exit 1
++          fi
++
++      - name: Build release APK (assinado)
++        run: |
++          chmod +x gradlew
++          ./gradlew assembleRelease --console=plain
++
++      - name: Renomear APK com a tag
++        run: |
++          mkdir -p out
++          NAME="${GITHUB_REF_NAME:-manual}"
++          NAME="${NAME//\//-}"
++          cp app/build/outputs/apk/release/app-release.apk "out/LocalNotebook-Android-${NAME}.apk"
++
++      - uses: actions/upload-artifact@<ref>
++        with:
++          name: android
++          path: android/out/*.apk
++          if-no-files-found: error
++
+   publish:
+-    needs: [windows, linux, arch]
++    needs: [windows, linux, arch, android]
+     runs-on: ubuntu-24.04
+
+@@ release.yml | publishes the Android APK too
+           tag="${GITHUB_REF_NAME}"
+-          files=(dist/windows/* dist/linux/* dist/arch/* dist/SHA256SUMS.txt)
++          files=(dist/windows/* dist/linux/* dist/arch/* dist/android/* dist/SHA256SUMS.txt)
+           if gh release view "$tag" > /dev/null 2>&1; then
