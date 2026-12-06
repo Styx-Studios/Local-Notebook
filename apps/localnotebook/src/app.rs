@@ -32,8 +32,15 @@ mod commands;
 enum Dialog {
     /// `focused`: the name field already took the keyboard when the dialog opened (asking on every frame would
     /// take it back from Tab).
-    NewNote { name: String, template: String, focused: bool },
-    Rename { name: String, focused: bool },
+    NewNote {
+        name: String,
+        template: String,
+        focused: bool,
+    },
+    Rename {
+        name: String,
+        focused: bool,
+    },
 }
 
 /// The windows the narrow-window test opens, one by one (test-only: the app never asks for them by name).

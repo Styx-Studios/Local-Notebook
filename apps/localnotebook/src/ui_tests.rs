@@ -2609,7 +2609,10 @@ fn tab_reaches_every_control() {
         shells.push((name, true, window(which)));
     }
     for (name, with_vault, setup) in &shells {
-        let scratch = Scratch::new("reach-shell", &[("Sepse.md", REACH_NOTE), ("Protocolos/Protocolo.md", "# Protocolo\n\n## Choque\n\nVolume.\n"), ("Outra.md", "# Outra\n\n[[Sepse]]\n")]);
+        let scratch = Scratch::new(
+            "reach-shell",
+            &[("Sepse.md", REACH_NOTE), ("Protocolos/Protocolo.md", "# Protocolo\n\n## Choque\n\nVolume.\n"), ("Outra.md", "# Outra\n\n[[Sepse]]\n")],
+        );
         let mut harness = shell_sized(ThemeMode::Dark, 1100.0, 700.0);
         if *with_vault {
             open_the_vault(&mut harness, &scratch);
@@ -2657,10 +2660,9 @@ fn tab_reaches_every_control() {
     let mut stats = crate::review_ui::Review::default();
     stats.start(&open(), crate::review_ui::Deck::All);
     stats.stats_open = true;
-    let mut harness = Harness::builder().with_size(egui::vec2(420.0, 620.0)).build_ui_state(
-        |ui, (state, review): &mut (VaultState, crate::review_ui::Review)| review.stats_ui(ui, state),
-        (open(), stats),
-    );
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(420.0, 620.0))
+        .build_ui_state(|ui, (state, review): &mut (VaultState, crate::review_ui::Review)| review.stats_ui(ui, state), (open(), stats));
     harness.run_steps(4);
     for finding in craft_a11y::not_reached_by_tab(&mut harness, &craft_a11y::Options::default()) {
         problems.push(format!("review statistics: {finding}"));
