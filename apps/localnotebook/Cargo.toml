@@ -56,3 +56,5 @@ winresource = "0.1"
 # The panels are drawn headlessly by the tests (accessibility tree for the assertions, a PNG of the
 # screen when `LOCALNOTEBOOK_QA_RENDER=1`).
 egui_kittest = { workspace = true, features = ["wgpu"] }
+# Keyboard reach: Tab stops at every enabled input widget of each screen and dialog.
+craft-a11y = { path = "../../libs/craft-libs/crates/a11y" }

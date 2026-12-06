@@ -2514,3 +2514,171 @@ fn the_top_bar_fits_the_narrowest_window() {
         assert!(theme_button.right() < gear.left(), "theme and gear do not overlap: {theme_button:?} vs {gear:?}");
     }
 }
+
+// ---- Keyboard reach: Tab stops at every control of each screen and dialog ---------------------------
+
+/// A note with a card, a link, a task and a table: the reading view and the sidebar have widgets to reach.
+const REACH_NOTE: &str = "---\ntags: [uti]\n---\n\n# Sepse\n\nVer [[Protocolo#Choque]] e [[Nada]].\n\n- [ ] Repetir lactato\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n> [!card] Qual a tríade do qSOFA?\n> FR, PAS e Glasgow.\n";
+
+/// The options for a screen: the palette is a list that takes focus as a whole and moves with the arrow keys.
+fn reach_options(name: &str) -> craft_a11y::Options {
+    if name == "palette" { craft_a11y::Options::default().without_composite_items() } else { craft_a11y::Options::default() }
+}
+
+/// The note's source editor keeps Tab and Shift+Tab to indent the lines, as a code editor does: Escape gives the
+/// keyboard back and Tab goes on from there. The walk cannot pass it, so that one stop is not reported.
+// TODO(a11y): let Tab leave the source editor (an option, or Tab leaves when the caret is not in a list); until then
+// the controls that come after the editor in the Tab order are walked on the screens that do not show it.
+fn is_source_editor_trap(finding: &craft_a11y::Finding) -> bool {
+    matches!(finding.problem, craft_a11y::Problem::Trap { .. }) && finding.name == "Note source"
+}
+
+#[test]
+fn tab_reaches_every_control() {
+    use crate::app::{LocalApp, WindowForTest};
+    use crate::vault_state::ViewMode;
+    use craft_icons::ThemeMode;
+
+    let mut problems: Vec<String> = Vec::new();
+
+    // The whole window: no vault, a vault, a note in each view, the sidebar panels and every window and dialog.
+    type Setup = Box<dyn Fn(&mut LocalApp, &Path)>;
+    let note = |view: ViewMode| -> Setup {
+        Box::new(move |app, root| {
+            app.vault.open_note(&root.join("Sepse.md"));
+            app.vault.view = view;
+        })
+    };
+    // The windows open over the reading view: the source editor keeps Tab for indenting (see below), and a walk that
+    // ends in it would leave the controls after it unchecked.
+    let window = |window: WindowForTest| -> Setup {
+        Box::new(move |app, root| {
+            app.vault.open_note(&root.join("Sepse.md"));
+            app.vault.view = ViewMode::Read;
+            app.open_window_for_test(window);
+        })
+    };
+    let mut shells: Vec<(&str, bool, Setup)> = vec![
+        ("no vault", false, Box::new(|_, _| {})),
+        ("vault, no note open", true, Box::new(|_, _| {})),
+        ("note, edit", true, note(ViewMode::Edit)),
+        ("note, read", true, note(ViewMode::Read)),
+        ("note, split", true, note(ViewMode::Split)),
+        (
+            "note, find bar",
+            true,
+            Box::new(|app, root| {
+                app.vault.open_note(&root.join("Sepse.md"));
+                app.vault.find.open();
+                app.vault.find.query = "lactato".to_string();
+            }),
+        ),
+        (
+            "sidebar: search with results",
+            true,
+            Box::new(|app, _| {
+                app.vault.search.open = true;
+                app.vault.search.query = "lactato".to_string();
+                app.vault.run_search_now();
+            }),
+        ),
+        (
+            "sidebar: outline and tags",
+            true,
+            Box::new(|app, root| {
+                app.vault.open_note(&root.join("Sepse.md"));
+                app.vault.outline_open = true;
+                app.vault.tags_open = true;
+            }),
+        ),
+    ];
+    for (name, which) in [
+        ("new note", WindowForTest::NewNote),
+        ("rename", WindowForTest::Rename),
+        ("diagnostics", WindowForTest::Diagnostics),
+        ("connections", WindowForTest::Connections),
+        ("calendar", WindowForTest::Calendar),
+        ("help", WindowForTest::Help),
+        ("about", WindowForTest::About),
+        ("settings", WindowForTest::Settings),
+        ("ai connection", WindowForTest::AiConnection),
+        ("flashcards", WindowForTest::Flashcards),
+        ("palette", WindowForTest::Palette),
+        ("update", WindowForTest::Update),
+    ] {
+        shells.push((name, true, window(which)));
+    }
+    for (name, with_vault, setup) in &shells {
+        let scratch = Scratch::new("reach-shell", &[("Sepse.md", REACH_NOTE), ("Protocolos/Protocolo.md", "# Protocolo\n\n## Choque\n\nVolume.\n"), ("Outra.md", "# Outra\n\n[[Sepse]]\n")]);
+        let mut harness = shell_sized(ThemeMode::Dark, 1100.0, 700.0);
+        if *with_vault {
+            open_the_vault(&mut harness, &scratch);
+        }
+        if let Some(app) = harness.state_mut().as_mut() {
+            setup(app, &scratch.0);
+        }
+        harness.run_steps(4);
+        for finding in craft_a11y::not_reached_by_tab(&mut harness, &reach_options(name)).into_iter().filter(|f| !is_source_editor_trap(f)) {
+            problems.push(format!("{name}: {finding}"));
+        }
+    }
+
+    // The panels the window draws from state that only the panel owns (the review, its statistics, the chat): each one on its own, as the tests above build them.
+    let panels = Scratch::new("reach-panels", &[("Sepse.md", REACH_NOTE), ("Outra.md", "# Outra\n\n[[Sepse]]\n")]);
+    let open = || {
+        let mut state = VaultState::default();
+        state.open(panels.0.clone()).expect("open the vault");
+        state.open_note(&panels.0.join("Sepse.md"));
+        state
+    };
+
+    let mut review = crate::review_ui::Review::default();
+    review.start(&open(), crate::review_ui::Deck::All);
+    let mut harness = Harness::builder().with_size(egui::vec2(620.0, 640.0)).build_ui_state(
+        |ui, (state, review, images): &mut (VaultState, crate::review_ui::Review, crate::images::Images)| review.ui(ui, state, images),
+        (open(), review, crate::images::Images::default()),
+    );
+    harness.run_steps(4);
+    for finding in craft_a11y::not_reached_by_tab(&mut harness, &craft_a11y::Options::default()) {
+        problems.push(format!("review, question: {finding}"));
+    }
+    let mut revealed = crate::review_ui::Review::default();
+    revealed.start(&open(), crate::review_ui::Deck::All);
+    revealed.reveal();
+    let mut harness = Harness::builder().with_size(egui::vec2(620.0, 640.0)).build_ui_state(
+        |ui, (state, review, images): &mut (VaultState, crate::review_ui::Review, crate::images::Images)| review.ui(ui, state, images),
+        (open(), revealed, crate::images::Images::default()),
+    );
+    harness.run_steps(4);
+    for finding in craft_a11y::not_reached_by_tab(&mut harness, &craft_a11y::Options::default()) {
+        problems.push(format!("review, answer: {finding}"));
+    }
+
+    let mut stats = crate::review_ui::Review::default();
+    stats.start(&open(), crate::review_ui::Deck::All);
+    stats.stats_open = true;
+    let mut harness = Harness::builder().with_size(egui::vec2(420.0, 620.0)).build_ui_state(
+        |ui, (state, review): &mut (VaultState, crate::review_ui::Review)| review.stats_ui(ui, state),
+        (open(), stats),
+    );
+    harness.run_steps(4);
+    for finding in craft_a11y::not_reached_by_tab(&mut harness, &craft_a11y::Options::default()) {
+        problems.push(format!("review statistics: {finding}"));
+    }
+
+    let mut chat = crate::ai_ui::Chat::default();
+    chat.open = true;
+    chat.panel_mut().push_answer("Resposta da IA sobre a nota.");
+    let mut harness = Harness::builder().with_size(egui::vec2(420.0, 520.0)).build_ui_state(
+        |ui, (chat, state): &mut (crate::ai_ui::Chat, VaultState)| {
+            chat.ui(ui, state);
+        },
+        (chat, open()),
+    );
+    harness.run_steps(4);
+    for finding in craft_a11y::not_reached_by_tab(&mut harness, &craft_a11y::Options::default()) {
+        problems.push(format!("chat panel: {finding}"));
+    }
+
+    assert!(problems.is_empty(), "Tab does not reach: {problems:#?}");
+}
