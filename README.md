@@ -110,6 +110,15 @@ an egui interface.
 `Ctrl+Shift+E` highlight, `Ctrl+Enter` checkbox, `Ctrl+S` save (it also autosaves),
 `Ctrl+=` / `Ctrl+-` / `Ctrl+0` zoom. Help → Keyboard shortcuts and help lists them all, with the note syntax.
 
+### Keyboard only and screen readers
+
+`Tab` and `Shift+Tab` walk every control of each screen and dialog, and `Space` or `Enter` activates the focused
+one; a test walks them on every change, so a control that Tab cannot reach fails the build. The one exception is
+the note's source editor, where `Tab` and `Shift+Tab` indent the lines: press `Esc` to leave it, and `Tab` goes on
+from there. Controls announce a name and a role to screen readers through AccessKit (UI Automation on Windows,
+AT-SPI on Linux). We have not yet run the app end to end with NVDA, Narrator or Orca: if something reads wrong or
+cannot be reached, please open an issue.
+
 ## Build from source
 
 ```sh
