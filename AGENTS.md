@@ -68,8 +68,8 @@ changing anything:** the rules below are the summary, not the whole.
   `app/commands.rs`), `i18n.rs`, `pickers.rs`, `fonts.rs`, `suite_entry.rs` (entry in the catalogue),
   `build.rs` (icon/VERSIONINFO, i18n catalogues, fonts)
 - `crates/localnotebook-*` — layers (registered in `xtask/src/layers.rs` `TABLE`); UI only in L5+
-- `libs/` — vendored forks: `craft-libs` (with `crates/update` mirrored from `local-libs`), `egui` 6d518fc,
-  `winit` a517b38, `winprint.rs`, `rustls-rustcrypto`, `local-ai` (the suite's BYOK client, conforming)
+- `libs/` — vendored forks: `craft-libs` (with `crates/update` mirrored from `local-libs`), `egui` 079906a,
+  `winit` 3fd7ae6, `winprint.rs`, `rustls-rustcrypto`, `local-ai` (the suite's BYOK client, conforming)
 - `assets/` — `app-icon/`, `craft-fonts/` vendored (build input `CRAFT_FONTS_DIR`), `ATTRIBUTION.md`
 - `i18n/locales/` — TSV catalogues `context⇥EN source⇥translation`, embedded by `build.rs`
 - `packaging/` — Windows (WiX/MSI), Linux (AppImage/deb/rpm/tar), Arch (PKGBUILD)
