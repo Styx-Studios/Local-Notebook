@@ -45,7 +45,10 @@ pub fn search(ui: &mut egui::Ui, state: &mut VaultState) -> PanelAction {
         // window: a widget that wants the row also widens the panel that holds it.
         let room = (ui.available_width() - 40.0).max(80.0);
         let response = ui.add(egui::TextEdit::singleline(&mut state.search.query).hint_text(tl!("Search the vault")).desired_width(room));
-        response.request_focus();
+        if state.search.focus {
+            response.request_focus();
+            state.search.focus = false;
+        }
         // Enter searches at once instead of waiting for the typing to settle.
         if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
             state.run_search_now();

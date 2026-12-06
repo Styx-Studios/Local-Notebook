@@ -189,6 +189,9 @@ impl Default for VaultState {
 #[derive(Default)]
 pub struct SearchState {
     pub open: bool,
+    /// The box takes the keyboard on the next frame (the panel was just opened); asking on every frame would take it
+    /// back from Tab.
+    pub focus: bool,
     pub query: String,
     /// Match the free text as a regular expression.
     pub regex: bool,

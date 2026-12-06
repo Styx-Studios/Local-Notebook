@@ -30,8 +30,10 @@ mod commands;
 
 /// A small dialog the page opens on top of itself.
 enum Dialog {
-    NewNote { name: String, template: String },
-    Rename { name: String },
+    /// `focused`: the name field already took the keyboard when the dialog opened (asking on every frame would
+    /// take it back from Tab).
+    NewNote { name: String, template: String, focused: bool },
+    Rename { name: String, focused: bool },
 }
 
 /// The windows the narrow-window test opens, one by one (test-only: the app never asks for them by name).
@@ -390,13 +392,13 @@ impl LocalApp {
 
     /// File > New note…: the dialog that asks for the name.
     fn begin_new_note(&mut self) {
-        self.dialog = Some(Dialog::NewNote { name: String::new(), template: String::new() });
+        self.dialog = Some(Dialog::NewNote { name: String::new(), template: String::new(), focused: false });
     }
 
     /// File > Rename note…: the dialog, starting from the note's own name.
     fn begin_rename(&mut self) {
         let name = self.vault.active.as_ref().and_then(|path| path.file_stem()).map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-        self.dialog = Some(Dialog::Rename { name });
+        self.dialog = Some(Dialog::Rename { name, focused: false });
     }
 
     /// View > Zoom: one step of a tenth, or back to the middle.
@@ -785,7 +787,7 @@ impl LocalApp {
         let mut cancel = false;
         let mut open = true;
         match dialog {
-            Dialog::NewNote { mut name, mut template } => {
+            Dialog::NewNote { mut name, mut template, mut focused } => {
                 if template.is_empty() {
                     template = "blank".to_string();
                 }
@@ -805,7 +807,10 @@ impl LocalApp {
                     .show(ui.ctx(), |ui| {
                         ui.label(tl!("Note name"));
                         let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(300.0));
-                        response.request_focus();
+                        if !focused {
+                            response.request_focus();
+                            focused = true;
+                        }
                         submitted |= response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                         ui.add_space(6.0);
                         ui.label(egui::RichText::new(tl!("Template")).small().weak());
@@ -857,10 +862,10 @@ impl LocalApp {
                         }
                     }
                 } else if open && !cancel {
-                    self.dialog = Some(Dialog::NewNote { name, template });
+                    self.dialog = Some(Dialog::NewNote { name, template, focused });
                 }
             }
-            Dialog::Rename { mut name } => {
+            Dialog::Rename { mut name, mut focused } => {
                 egui::Window::new(tl!("Rename note"))
                     .open(&mut open)
                     .collapsible(false)
@@ -869,7 +874,10 @@ impl LocalApp {
                     .show(ui.ctx(), |ui| {
                         ui.label(tl!("Note name"));
                         let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0));
-                        response.request_focus();
+                        if !focused {
+                            response.request_focus();
+                            focused = true;
+                        }
                         submitted |= response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                         ui.horizontal(|ui| {
                             submitted |= ui.add_enabled(!name.trim().is_empty(), egui::Button::new(tl!("Rename"))).clicked();
@@ -882,7 +890,7 @@ impl LocalApp {
                         Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not rename the note"))),
                     }
                 } else if open && !cancel {
-                    self.dialog = Some(Dialog::Rename { name });
+                    self.dialog = Some(Dialog::Rename { name, focused });
                 }
             }
         }
@@ -1421,6 +1429,7 @@ impl LocalApp {
     /// Opens or closes the search panel. Opening it puts the caret in the box.
     fn toggle_search(&mut self) {
         self.vault.search.open = !self.vault.search.open;
+        self.vault.search.focus = self.vault.search.open;
         if !self.vault.search.open {
             self.vault.search.query.clear();
             self.vault.search.results.clear();
