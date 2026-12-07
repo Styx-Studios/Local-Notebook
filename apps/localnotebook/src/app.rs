@@ -1368,10 +1368,13 @@ impl LocalApp {
 
     fn save(&mut self) {
         match self.vault.save() {
-            Ok(()) => {
-                self.vault.message = Some(tl!("saved").to_string());
+            Ok(saved) => {
+                // A conflict already left its own message (where the user's text went).
+                if saved == crate::vault_state::Saved::Written {
+                    self.vault.message = Some(tl!("saved").to_string());
+                }
                 // Our own write is not news from the outside: the watcher must ignore it.
-                if let Some(path) = self.vault.active.clone() {
+                if let Some(path) = self.vault.last_written.take() {
                     self.saved_at = Some((path, std::time::Instant::now()));
                 }
             }
@@ -1381,8 +1384,10 @@ impl LocalApp {
 
     /// What to do about a change another program made in the vault.
     ///
-    /// The upstream rule, kept: **the open note wins** - if it is dirty, the text the user is typing
-    /// is not replaced, and the window says so instead. Everything else is re-read.
+    /// If the open note is dirty, the text the user is typing is not replaced here, and the window
+    /// says so; the next save then notices the change and keeps both versions (the note as the other
+    /// program wrote it, the user's text in a conflict copy: [`crate::vault_state::VaultState::save`]).
+    /// Everything else is re-read.
     fn react_to_disk(&mut self, changed: &[std::path::PathBuf]) {
         // A folder can appear or vanish without its notes being reported one by one.
         let relevant: Vec<std::path::PathBuf> =
@@ -1491,6 +1496,7 @@ pub(crate) fn help_body(ui: &mut egui::Ui) {
 
     section(ui, tl!("Where things live"));
     ui.label(egui::RichText::new(tl!("A vault is a folder of .md files. Pictures and audio go in _attachments/, your own templates in _templates/, and the review schedule in .openobsidian/srs.json - the same file the phone app reads.")).small());
+    ui.label(egui::RichText::new(tl!("Notes save themselves as you type. If another program (the phone app, a sync client) changes the open note while you have unsaved text, the note keeps that program's version and your text is saved beside it as \"<note> (conflict <date> <time>).md\".")).small());
 
     section(ui, tl!("Reviewing"));
     shortcut(ui, "Space", tl!("Show the answer"));
@@ -1834,7 +1840,7 @@ impl LocalApp {
         self.vault.refresh_search();
         if self.vault.autosave() {
             // The autosave's own write comes back through the watcher; it is not news from outside.
-            if let Some(path) = self.vault.active.clone() {
+            if let Some(path) = self.vault.last_written.take() {
                 self.saved_at = Some((path, std::time::Instant::now()));
             }
             wake = true;

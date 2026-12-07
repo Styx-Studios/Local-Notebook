@@ -378,3 +378,7 @@
 	Paste the API key first: this provider asks for one.	先に API キーを貼り付けてください。このプロバイダーには必要です。
 	Choose a provider or type its address first.	先にプロバイダーを選ぶか、そのアドレスを入力してください。
 	Choose a model first (List models shows them).	先にモデルを選んでください（「モデル一覧」で表示されます）。
+	the note changed on disk; your text was saved as {name}	ノートがディスク上で変更されました。あなたのテキストは {name} として保存されました
+	the review schedule could not be read; it was kept as {name} and a new one was started	復習スケジュールを読み込めませんでした。{name} として保管し、新しいスケジュールを開始しました
+	the review schedule could not be read and will not be saved	復習スケジュールを読み込めないため、保存しません
+	Notes save themselves as you type. If another program (the phone app, a sync client) changes the open note while you have unsaved text, the note keeps that program's version and your text is saved beside it as "<note> (conflict <date> <time>).md".	ノートは入力中に自動で保存されます。未保存のテキストがある間に別のプログラム（スマホのアプリや同期クライアント）が開いているノートを変更した場合、ノートはそのプログラムの版のままになり、あなたのテキストは隣に「<ノート> (conflict <日付> <時刻>).md」として保存されます。

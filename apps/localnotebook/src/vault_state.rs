@@ -23,6 +23,17 @@ pub struct QueryOutcome {
     pub mistakes: Vec<String>,
 }
 
+/// What a save did with the open note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saved {
+    /// The note was written (or there was nothing to write).
+    Written,
+    /// Another program changed the note on disk after it was opened here: the note was left as that
+    /// program wrote it, the user's text went to this conflict copy beside it, and the editor now
+    /// shows the note as it is on disk.
+    Conflict(PathBuf),
+}
+
 /// Which pane the note is shown in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewMode {
@@ -78,6 +89,12 @@ pub struct VaultState {
     /// Its text, as edited. Equals the file's content while [`Self::dirty`] is false.
     pub buffer: String,
     pub dirty: bool,
+    /// The open note's text as it was last read from or written to disk: what a save compares the
+    /// file with, to notice that another program changed it in the meantime.
+    on_disk: Option<String>,
+    /// The file the last save wrote (the note, or its conflict copy), so the window can tell its
+    /// own write from a change made elsewhere when the folder watch reports it.
+    pub last_written: Option<PathBuf>,
     /// The sidebar's filter box.
     pub filter: String,
     pub sort: vault::Sort,
@@ -129,6 +146,9 @@ pub struct VaultState {
     pub srs: review::SrsFile,
     /// The schedule changed and has not reached the disk yet.
     pub srs_dirty: bool,
+    /// `srs.json` is there but could neither be read nor moved aside: it is never written over this
+    /// session (the reason is kept here).
+    srs_blocked: Option<String>,
     /// The cached reading view of [`Self::revision`].
     preview_cache: Option<(u64, Vec<preview::Block>)>,
     /// The cached outline of [`Self::revision`].
@@ -151,6 +171,8 @@ impl Default for VaultState {
             active: None,
             buffer: String::new(),
             dirty: false,
+            on_disk: None,
+            last_written: None,
             filter: String::new(),
             sort: vault::Sort::default(),
             view: ViewMode::default(),
@@ -175,6 +197,7 @@ impl Default for VaultState {
             find: crate::find::Find::default(),
             srs: review::SrsFile::default(),
             srs_dirty: false,
+            srs_blocked: None,
             preview_cache: None,
             outline_cache: None,
             filtered_cache: None,
@@ -238,6 +261,7 @@ impl VaultState {
         self.active = None;
         self.buffer.clear();
         self.dirty = false;
+        self.on_disk = None;
         self.filter.clear();
         // Another vault: the arrows have nowhere to go.
         self.history.clear();
@@ -275,6 +299,7 @@ impl VaultState {
             self.active = None;
             self.buffer.clear();
             self.dirty = false;
+            self.on_disk = None;
         }
         Ok(())
     }
@@ -310,11 +335,17 @@ impl VaultState {
 
     /// Reads `path` into the buffer without touching the history. Returns whether it opened.
     fn load_note(&mut self, path: &Path) -> bool {
-        if self.dirty && self.save().is_err() {
-            self.message = Some(crate::i18n::tr("could not save the note that was open").to_string());
+        // The note being left is saved first. When that fails the user stays on it, with the text
+        // still unsaved: switching would throw that text away.
+        if self.dirty
+            && let Err(error) = self.save()
+        {
+            self.message = Some(format!("{}: {error}", crate::i18n::tr("could not save the note that was open")));
+            return false;
         }
         match vault::read_note(path) {
             Ok(text) => {
+                self.on_disk = Some(text.clone());
                 self.buffer = text;
                 self.dirty = false;
                 self.active = Some(path.to_path_buf());
@@ -387,18 +418,81 @@ impl VaultState {
     }
 
     /// Writes the open note. A note nobody edited is not written again.
-    pub fn save(&mut self) -> io::Result<()> {
-        let Some(path) = self.active.clone() else { return Ok(()) };
+    ///
+    /// **Another program's edit is never overwritten.** The vault is a plain folder shared with the
+    /// phone app and with sync clients, so the note can change on disk while the user is typing
+    /// here. Right before writing, the file is compared with the text this window last read or
+    /// wrote. When it differs, the note is left as the other program wrote it, the user's text is
+    /// written to a conflict copy beside it (`<note> (conflict <date> <time>).md`), the editor
+    /// shows the note as it now is on disk, and the status line says where the user's text went
+    /// ([`Saved::Conflict`]). A note that nobody edited here is simply reloaded when it changes
+    /// (the window's folder watch does that). A note that was deleted outside is written again: there
+    /// is nothing on disk to lose.
+    ///
+    /// On error nothing was written and the note stays dirty, so the text is still in the editor.
+    pub fn save(&mut self) -> io::Result<Saved> {
+        let Some(path) = self.active.clone() else { return Ok(Saved::Written) };
         if !self.dirty {
-            return Ok(());
+            return Ok(Saved::Written);
+        }
+        if let Some(outside) = self.changed_on_disk(&path)? {
+            return self.save_conflict(&path, outside);
         }
         vault::write_atomic(&path, &self.buffer)?;
+        self.on_disk = Some(self.buffer.clone());
+        self.last_written = Some(path.clone());
         self.contents.insert(path.clone(), self.buffer.clone());
         self.dirty = false;
         self.last_edit = None;
         self.index = vault::index::build(&self.files, &self.contents);
         self.sync_note_srs(&path);
-        Ok(())
+        Ok(Saved::Written)
+    }
+
+    /// The bytes now at `path` when they are not what this window last read or wrote there; `None`
+    /// when the file is unchanged or gone. A file that cannot be read is an error: the save stops
+    /// rather than write over something it could not look at.
+    fn changed_on_disk(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        let Some(known) = &self.on_disk else { return Ok(None) };
+        match std::fs::read(path) {
+            Ok(bytes) if bytes == known.as_bytes() => Ok(None),
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The conflict half of [`Self::save`]: the user's text to a copy, the note as it is on disk.
+    fn save_conflict(&mut self, path: &Path, outside: Vec<u8>) -> io::Result<Saved> {
+        let copy = conflict_path(path, chrono::Local::now());
+        vault::write_atomic(&copy, &self.buffer)?;
+        self.last_written = Some(copy.clone());
+        self.dirty = false;
+        self.last_edit = None;
+        self.revision = self.revision.wrapping_add(1);
+        self.preview_cache = None;
+        self.outline_cache = None;
+        match String::from_utf8(outside) {
+            Ok(text) => {
+                self.on_disk = Some(text.clone());
+                self.contents.insert(path.to_path_buf(), text.clone());
+                self.buffer = text;
+            }
+            Err(_) => {
+                // The other program wrote bytes that are not text: the note cannot be shown, so it
+                // closes (it stays on disk untouched, and the user's text is in the copy).
+                self.active = None;
+                self.buffer.clear();
+                self.on_disk = None;
+            }
+        }
+        // The copy is a new note: the tree, the index and the schedule pick it up.
+        if let Err(error) = self.reload() {
+            log::warn!("vault: cannot re-read the vault after a conflict copy: {error}");
+        }
+        let name = copy.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+        self.message = Some(crate::i18n::tr("the note changed on disk; your text was saved as {name}").replace("{name}", &name));
+        Ok(Saved::Conflict(copy))
     }
 
     /// Reconciles one note's cards with the schedule after it was written: a new card starts due
@@ -424,6 +518,7 @@ impl VaultState {
         }
         match vault::read_note(&path) {
             Ok(text) => {
+                self.on_disk = Some(text.clone());
                 self.buffer = text;
                 self.revision = self.revision.wrapping_add(1);
                 self.preview_cache = None;
@@ -444,7 +539,9 @@ impl VaultState {
         let due = self.last_edit.is_some_and(|at| at.elapsed() >= AUTOSAVE_AFTER);
         if due {
             match self.save() {
-                Ok(()) => self.message = Some(crate::i18n::tr("saved").to_string()),
+                Ok(Saved::Written) => self.message = Some(crate::i18n::tr("saved").to_string()),
+                // `save` already said where the text went.
+                Ok(Saved::Conflict(_)) => {}
                 Err(error) => self.message = Some(format!("{}: {error}", crate::i18n::tr("could not save the note"))),
             }
         }
@@ -642,7 +739,23 @@ impl VaultState {
     /// apps do on open. A card keeps its schedule while its question does not change.
     fn load_and_sync_srs(&mut self) {
         let Some(path) = self.srs_path() else { return };
-        let (file, dropped) = review::srs::load(&path);
+        let review::srs::Loaded { file, dropped, unreadable } = review::srs::load(&path);
+        self.srs_blocked = None;
+        match unreadable {
+            None => {}
+            Some(review::srs::Unreadable::KeptAs(kept)) => {
+                let name = kept.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+                self.message = Some(
+                    crate::i18n::tr("the review schedule could not be read; it was kept as {name} and a new one was started")
+                        .replace("{name}", &name),
+                );
+            }
+            Some(review::srs::Unreadable::Stuck(reason)) => {
+                self.message = Some(format!("{}: {reason}", crate::i18n::tr("the review schedule could not be read and will not be saved")));
+                self.srs_blocked = Some(reason);
+                return;
+            }
+        }
         let today = review::today();
         let mut synced = review::sync_vault(&file, &self.cards_in_vault(), &today);
         // A card with no note behind it can never be shown by a deck nor opened from the panel:
@@ -659,6 +772,11 @@ impl VaultState {
     /// Writes the schedule. Returns whether it reached the disk.
     pub fn save_srs(&mut self) -> bool {
         let Some(path) = self.srs_path() else { return false };
+        if let Some(reason) = &self.srs_blocked {
+            // The file there could not be read: writing would erase it.
+            self.message = Some(format!("{}: {reason}", crate::i18n::tr("the review schedule could not be read and will not be saved")));
+            return false;
+        }
         match review::srs::save(&path, &self.srs) {
             Ok(()) => {
                 self.srs_dirty = false;
@@ -901,6 +1019,24 @@ fn count_notes(node: &vault::Node) -> usize {
     }
 }
 
+/// Where the user's text goes when the note changed on disk: `<note> (conflict <date> <time>).<ext>`
+/// beside it, with a number when that name is taken. The time has no `:` (Windows refuses it).
+fn conflict_path(note: &Path, now: chrono::DateTime<chrono::Local>) -> PathBuf {
+    let stem = note.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+    let extension = note.extension().map(|ext| ext.to_string_lossy().to_string()).unwrap_or_else(|| "md".to_string());
+    let stamp = now.format("%Y-%m-%d %H-%M-%S");
+    let mut number = 1u32;
+    loop {
+        let name =
+            if number == 1 { format!("{stem} (conflict {stamp}).{extension}") } else { format!("{stem} (conflict {stamp} {number}).{extension}") };
+        let candidate = note.with_file_name(name);
+        if !candidate.exists() || number >= 1000 {
+            return candidate;
+        }
+        number += 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -997,7 +1133,7 @@ mod tests {
         state.save().expect("save");
         assert!(!state.dirty);
         assert_eq!(std::fs::read_to_string(scratch.0.join("Nota.md")).expect("read"), "depois");
-        assert!(!vault::fs::temp_path_for(&scratch.0.join("Nota.md")).exists());
+        assert_eq!(std::fs::read_dir(&scratch.0).expect("list").count(), 1, "a staging file stayed behind");
     }
 
     #[test]
@@ -1009,6 +1145,74 @@ mod tests {
         state.touch();
         state.open_note(&scratch.0.join("B.md"));
         assert_eq!(std::fs::read_to_string(scratch.0.join("A.md")).expect("read"), "editado");
+    }
+
+    /// The phone (or a sync client) rewrote the note while the user had unsaved text: the save
+    /// keeps both - the note holds what came from outside, a conflict copy beside it holds the
+    /// user's text - and nothing is overwritten.
+    #[test]
+    fn a_save_after_an_outside_edit_writes_a_conflict_copy() {
+        let scratch = Scratch::new("conflict", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        std::fs::write(&note, "do celular").expect("outside edit");
+
+        let _ = state.save().expect("save");
+
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "do celular");
+        let copies: Vec<PathBuf> = std::fs::read_dir(&scratch.0)
+            .expect("list")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("Nota (conflict ")))
+            .collect();
+        assert_eq!(copies.len(), 1, "no conflict copy");
+        assert!(copies[0].extension().is_some_and(|ext| ext == "md"));
+        assert_eq!(std::fs::read_to_string(&copies[0]).expect("read"), "meu texto");
+        assert_eq!(state.active.as_deref(), Some(note.as_path()));
+        assert_eq!(state.buffer, "do celular");
+        assert!(!state.dirty);
+    }
+
+    /// A note nobody else touched is saved over, as always: no conflict copy.
+    #[test]
+    fn a_save_without_an_outside_edit_writes_the_note() {
+        let scratch = Scratch::new("no-conflict", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "um".to_string();
+        state.touch();
+        let _ = state.save().expect("first save");
+        state.buffer = "dois".to_string();
+        state.touch();
+        let _ = state.save().expect("second save");
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "dois");
+        assert_eq!(std::fs::read_dir(&scratch.0).expect("list").count(), 1);
+    }
+
+    /// The note that was open cannot be saved (here it became a folder): the click on another note
+    /// does not throw the unsaved text away - the note stays open and dirty.
+    #[test]
+    fn a_note_that_cannot_be_saved_is_not_left() {
+        let scratch = Scratch::new("stuck", &[("A.md", "a"), ("B.md", "b")]);
+        let mut state = opened(&scratch);
+        let a = scratch.0.join("A.md");
+        state.open_note(&a);
+        state.buffer = "editado".to_string();
+        state.touch();
+        std::fs::remove_file(&a).expect("remove");
+        std::fs::create_dir(&a).expect("a folder where the note was");
+
+        state.open_note(&scratch.0.join("B.md"));
+
+        assert_eq!(state.active.as_deref(), Some(a.as_path()));
+        assert!(state.dirty);
+        assert_eq!(state.buffer, "editado");
+        assert!(state.message.is_some());
     }
 
     #[test]

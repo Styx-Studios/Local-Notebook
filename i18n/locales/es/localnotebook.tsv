@@ -378,3 +378,7 @@
 	Paste the API key first: this provider asks for one.	Pega primero la clave de API: este proveedor la exige.
 	Choose a provider or type its address first.	Elige primero un proveedor o escribe su dirección.
 	Choose a model first (List models shows them).	Elige primero un modelo (Listar modelos muestra cuáles).
+	the note changed on disk; your text was saved as {name}	la nota cambió en el disco; tu texto se guardó como {name}
+	the review schedule could not be read; it was kept as {name} and a new one was started	no se pudo leer el calendario de repaso; se guardó como {name} y se empezó uno nuevo
+	the review schedule could not be read and will not be saved	no se pudo leer el calendario de repaso y no se guardará
+	Notes save themselves as you type. If another program (the phone app, a sync client) changes the open note while you have unsaved text, the note keeps that program's version and your text is saved beside it as "<note> (conflict <date> <time>).md".	Las notas se guardan mientras escribes. Si otro programa (la app del móvil, un cliente de sincronización) cambia la nota abierta mientras tienes texto sin guardar, la nota se queda con la versión de ese programa y tu texto se guarda al lado como "<nota> (conflict <fecha> <hora>).md".

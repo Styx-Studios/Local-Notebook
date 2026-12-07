@@ -202,7 +202,9 @@ pub fn write_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<&
         // The editor ignores an empty buffer (there is nothing to write into a note), so say why.
         return Err(format!("`{}` could not take the text (the editor keeps a note non-empty)", display(&path)));
     }
-    vault.save().map_err(|e| format!("{}: {e}", display(&path)))?;
+    if let crate::vault_state::Saved::Conflict(copy) = vault.save().map_err(|e| format!("{}: {e}", display(&path)))? {
+        return Err(format!("`{}` changed on disk; the text was written to `{}` instead", display(&path), display(&copy)));
+    }
     Ok(json!({"path": relative(vault, &path), "bytes": text.len(), "state": state(vault)}))
 }
 
@@ -252,7 +254,9 @@ pub fn rename_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<
 pub fn save(vault: &mut VaultState, roots: Option<&Roots>) -> Result<Value, String> {
     let path = vault.active.clone().ok_or("no note is open: `note.open` first")?;
     check(roots, &display(&path), Access::Write)?;
-    vault.save().map_err(|e| format!("{}: {e}", display(&path)))?;
+    if let crate::vault_state::Saved::Conflict(copy) = vault.save().map_err(|e| format!("{}: {e}", display(&path)))? {
+        return Err(format!("`{}` changed on disk; the unsaved text was written to `{}` instead", display(&path), display(&copy)));
+    }
     Ok(json!({"path": relative(vault, &path), "state": state(vault)}))
 }
 

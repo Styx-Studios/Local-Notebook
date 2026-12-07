@@ -17,8 +17,9 @@ list what changed in each version.
   per note (most relevant first) with the matching lines and their number; clicking opens the note at the line.
 - **Outline** (`Ctrl+Shift+O`): headings of the open note; clicking scrolls to the section.
 - **Editor**: plain text with `Ctrl+B`/`I`/`E` (bold/italic/code), `Ctrl+Shift+E` (highlight), `Tab`/`Shift+Tab`,
-  `Ctrl+Enter` (checkbox), list continues on Enter, 800 ms autosave and `Ctrl+S`; atomic writes (temporary file +
-  rename), never half a file.
+  `Ctrl+Enter` (checkbox), list continues on Enter, 800 ms autosave and `Ctrl+S`; atomic writes (synced temporary
+  file + rename), never half a file; a save that fails (full disk, read-only folder, file held by another program)
+  is reported and leaves the note on disk untouched, with the text still unsaved in the editor.
 - **Slash commands**: `/` at the start of a word (start of line or after a space, outside a code block) opens the
   list of what can be inserted — headings `h1`/`h2`/`h3`, `bold`, `italic`, `strike`, `highlight`, `inline`,
   `comment`, `list`, `numlist`, `task`, `table`, `code`, `quote`, `hr`, `wikilink`, `embed`, `link`, `image`,
@@ -64,7 +65,8 @@ list what changed in each version.
   and the header states the scope and its numbers (cards in the deck · due today · done in the session). Cards
   render the note's Markdown; the statistics panel follows the session's deck, with retention, average ease, a
   14-day forecast and the queue of upcoming cards with their source note. The schedule lives in
-  `.openobsidian/srs.json`, **the same file the Android app reads** (same fields, same order, no extra state);
+  `.openobsidian/srs.json`, **the same file the Android app reads** (same fields, same order, no extra state;
+  a file that cannot be read is kept aside as `srs.json.corrupt-<date>-<time>`, never overwritten);
   the card stores a stable id (hash of the question), so editing the answer does not reset the scheduling.
 - **Query blocks**: a ` ```query ` fence is not code to read, it is a question to answer — `tag:`, `path:`, `has:`
   and any frontmatter field (`tipo: patologia`), with `sort: titulo|modificado|caminho [desc]` and `limit:`.
@@ -89,8 +91,9 @@ list what changed in each version.
   of your own from `_templates/`, with `{{title}}`, `{{date}}`, `{{date:DD/MM/YYYY}}`, `{{time}}` and
   `{{datetime}}` expanded.
 - **Watched vault**: changes made by another program (editor, sync client) come in on their own, with a 300 ms
-  debounce; the app's own writes and `srs.json` are ignored. If the open note has unsaved text, **your text wins**
-  and the status bar warns.
+  debounce; the app's own writes and `srs.json` are ignored. If the open note has unsaved text it is not replaced
+  and the status bar warns; the next save then **keeps both**: the note stays as the other program wrote it and your
+  text goes to `<note> (conflict <date> <time>).md` beside it.
 - **Export HTML** (`File → Export the note as HTML…`): the open note becomes a static page, with embedded CSS and the
   palette following the system theme of whoever opens it. `[[Note]]` becomes `Note.html` (relative), callouts
   become boxes colored by type, tables get a header and alignment, and the images the note shows are copied to an

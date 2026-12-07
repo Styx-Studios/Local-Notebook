@@ -3,8 +3,8 @@
 //! The OS tells us a file changed; deciding what that *means* is the interesting part, and it is
 //! what this module does not do - it only collects and debounces, and the window decides:
 //!
-//! - **Our own writes are not news.** Autosave stages a `.{name}.saving` beside the note and renames
-//!   it; a save would come back as two events and reload the vault under the user's caret. The temp
+//! - **Our own writes are not news.** Autosave stages a dotfile ending in `.saving` beside the note and
+//!   renames it; a save would come back as two events and reload the vault under the user's caret. The temp
 //!   names are dropped here, and the note that was just written is filtered by the caller.
 //! - **The state folder is not a note.** `.openobsidian/srs.json` changes on every review; a review
 //!   session must not reload the vault.
