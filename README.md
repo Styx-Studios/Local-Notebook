@@ -94,6 +94,7 @@ the other Local apps. It has no plugin system.
 |---|---|
 | `vault` | folder scan, note tree, the index (tags, aliases, backlinks), link resolution, safe writes |
 | `md` | the note format: frontmatter, tags, wikilinks, embeds, the reading model |
+| `atomic` | atomic file replacement: a synced temp file renamed over the target, never a write in place |
 | `editor` | editing commands as pure text transforms (wrap, list continuation, checkboxes) |
 | `review` | spaced repetition and the shared `srs.json` |
 | `convert` | `.odt` / `.docx` import |
