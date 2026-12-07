@@ -62,6 +62,7 @@ fn windows_resources() {
     res.set_icon("../../assets/app-icon/localnotebook.ico")
         .set("ProductName", "Local Notebook")
         .set("FileDescription", "Local Notebook - notes, wikilinks and attachments in a plain folder")
+        .set("CompanyName", "Styx Studios")
         .set("LegalCopyright", "Copyright (c) the Local Notebook authors. MIT OR Apache-2.0.")
         .set("OriginalFilename", "localnotebook.exe")
         .set("InternalName", "localnotebook");
