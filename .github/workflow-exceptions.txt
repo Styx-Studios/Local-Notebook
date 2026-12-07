@@ -32,7 +32,7 @@ extra .github/workflows/android-ci.yml | the Android app (android/) has its own 
 +# conferida contra a tag) e publica tudo na mesma GitHub Release da tag, que é a `latest`.
  #
 
-@@ release.yml | TODO
+@@ release.yml | signed Android APK built and published with the desktop release
  
 +  android:
 +    needs: guard
