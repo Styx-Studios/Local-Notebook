@@ -180,6 +180,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
