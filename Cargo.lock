@@ -2935,6 +2935,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "localnotebook-atomic"
+version = "1.12.2"
+
+[[package]]
 name = "localnotebook-convert"
 version = "1.12.2"
 dependencies = [
@@ -2969,6 +2973,7 @@ name = "localnotebook-review"
 version = "1.12.2"
 dependencies = [
  "chrono",
+ "localnotebook-atomic",
  "log",
  "serde_json",
 ]
@@ -2977,6 +2982,7 @@ dependencies = [
 name = "localnotebook-vault"
 version = "1.12.2"
 dependencies = [
+ "localnotebook-atomic",
  "localnotebook-md",
  "log",
  "regex",

@@ -1,21 +1,15 @@
-//! Writing a note without ever leaving it half-written.
+//! Reading and writing notes, creating and renaming them.
 //!
-//! `fs::write` opens the real file and truncates it before the new bytes go in: a crash, a power
-//! cut or a killed process inside that window leaves the note empty or cut in half. Autosave runs
-//! while you type, so that window is open a lot. The content goes to a dotfile beside the note
-//! first, then a rename puts it in place - atomic on NTFS and ext4, so the note is either the old
-//! one or the new one, never a fragment.
-//!
-//! The dotfile prefix is not cosmetic: the tree hides entries that start with `.`, so staging a
-//! save never flickers a phantom note into the sidebar.
+//! Every write goes through [`write_atomic`]: a synced temp file beside the note, then a rename
+//! (`localnotebook-atomic`). A save that cannot complete is an error the caller shows, and the note
+//! on disk is left exactly as it was - never truncated, never written in place.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Where the new content is staged, beside the note it is replacing.
-pub fn temp_path_for(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-    path.with_file_name(format!(".{name}.saving"))
+/// Whether `name` is a temp file a save stages beside a note (hidden from the tree and the watcher).
+pub fn is_staging_name(name: &str) -> bool {
+    localnotebook_atomic::is_staging_name(name)
 }
 
 /// The note's text. Bytes that are not UTF-8 are refused instead of being replaced: a vault holds
@@ -24,45 +18,13 @@ pub fn read_note(path: &Path) -> io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-/// Content first to a temp file, then a rename over the target.
-///
-/// If the rename keeps failing (a sync client or an antivirus holding the file on Windows), it
-/// falls back to writing in place: that is what the app would have done anyway, so the fallback can
-/// only match the old behaviour - and a save that fails outright is reported to the caller instead
-/// of being swallowed.
+/// Writes `content` to `path` atomically, creating the folder it needs. On error the file that was
+/// at `path` is untouched and no temp file is left behind.
 pub fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let temp = temp_path_for(path);
-
-    if std::fs::write(&temp, content).is_err() {
-        // Could not even stage it (read-only folder, disk full): write in place and let the error
-        // reach the caller.
-        return std::fs::write(path, content);
-    }
-
-    let mut attempt = 0;
-    loop {
-        match std::fs::rename(&temp, path) {
-            Ok(()) => return Ok(()),
-            Err(error) if attempt < 3 && retryable(&error) => {
-                attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(40 * attempt as u64));
-            }
-            Err(error) => {
-                // Out of retries: no debris left behind, then the old path.
-                let _ = std::fs::remove_file(&temp);
-                return std::fs::write(path, content).map_err(|_| error);
-            }
-        }
-    }
-}
-
-/// Errors a second try can fix: on Windows a sync client or an antivirus holds the target open for
-/// a moment and the replace fails with one of these rather than with anything meaningful.
-fn retryable(error: &io::Error) -> bool {
-    matches!(error.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound | io::ErrorKind::WouldBlock)
+    localnotebook_atomic::write(path, content.as_bytes())
 }
 
 /// Creates `dir/<name>.md` with a title line, like the upstream `file:create`. Refuses a name that
@@ -122,20 +84,63 @@ mod tests {
     }
 
     #[test]
-    fn the_temp_file_sits_beside_the_note_and_starts_with_a_dot() {
-        let temp = temp_path_for(Path::new("/v/Pasta/Nota.md"));
-        assert_eq!(temp, Path::new("/v/Pasta/.Nota.md.saving"));
-        assert!(temp.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')));
-    }
-
-    #[test]
     fn a_save_replaces_the_note_and_leaves_no_temp_behind() {
         let scratch = Scratch::new("save");
         let path = scratch.0.join("Nota.md");
         write_atomic(&path, "primeiro").expect("first save");
         write_atomic(&path, "segundo").expect("second save");
         assert_eq!(read_note(&path).expect("read"), "segundo");
-        assert!(!temp_path_for(&path).exists(), "the staging file stayed behind");
+        assert_eq!(entries(&scratch.0), ["Nota.md"], "the staging file stayed behind");
+    }
+
+    /// The names of what sits in `dir`, so a test can see stray staging files.
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(dir).expect("list").filter_map(Result::ok).map(|entry| entry.file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        names
+    }
+
+    /// Another program (a sync client, an antivirus) holds the note open without letting it be
+    /// replaced: the rename keeps failing. The save must fail and leave the note as it was - never
+    /// fall back to truncating it in place.
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_that_keeps_failing_leaves_the_note_intact_and_no_temp() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_WRITE: u32 = 2;
+        let scratch = Scratch::new("held");
+        let path = scratch.0.join("Nota.md");
+        std::fs::write(&path, "original").expect("seed");
+        let holder = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(&path).expect("hold");
+        let result = write_atomic(&path, "novo");
+        drop(holder);
+        assert!(result.is_err(), "a save that could not replace the note must say so");
+        assert_eq!(read_note(&path).expect("read"), "original");
+        assert_eq!(entries(&scratch.0), ["Nota.md"]);
+    }
+
+    /// A folder that refuses new files (read-only, or the disk is full): the temp file cannot be
+    /// staged, so the save fails and the note is not written in place.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_refuses_the_temp_file_leaves_the_note_intact() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("readonly");
+        let path = scratch.0.join("Nota.md");
+        std::fs::write(&path, "original").expect("seed");
+        std::fs::set_permissions(&scratch.0, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let staged = std::fs::write(scratch.0.join("probe"), "x").is_ok();
+        let result = write_atomic(&path, "novo");
+        std::fs::set_permissions(&scratch.0, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+        if staged {
+            // Running as root: the folder cannot refuse anything, so there is nothing to test.
+            return;
+        }
+        assert!(result.is_err(), "a save that could not stage the note must say so");
+        assert_eq!(read_note(&path).expect("read"), "original");
+        assert_eq!(entries(&scratch.0), ["Nota.md"]);
     }
 
     #[test]

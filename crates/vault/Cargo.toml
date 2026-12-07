@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 localnotebook-md = { workspace = true }
+# Every note write: a synced temp file, then a rename; never a write in place.
+localnotebook-atomic = { workspace = true }
 log = { workspace = true }
 # The search panel's `.*` mode. Pure Rust, no C.
 regex = { workspace = true }

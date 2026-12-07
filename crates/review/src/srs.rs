@@ -6,7 +6,7 @@
 //! study, which is why nothing in this file touches the filesystem except [`load`] and [`save`].
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{Duration, Local, NaiveDate};
 use serde_json::Value;
@@ -278,19 +278,60 @@ pub fn drop_orphans(file: &mut SrsFile) -> usize {
 
 // ---- the file ------------------------------------------------------------------------------
 
-/// Reads the schedule. A missing or malformed file is an empty schedule, never a crash; cards
-/// whose `file` is an absolute path (a bug of an older version) are dropped and counted.
-pub fn load(path: &Path) -> (SrsFile, usize) {
-    let Ok(text) = std::fs::read_to_string(path) else { return (SrsFile::default(), 0) };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        log::warn!("srs: {} is not valid JSON; starting an empty schedule", path.display());
-        return (SrsFile::default(), 0);
+/// What [`load`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loaded {
+    /// The schedule (empty when there was none, or none that could be read).
+    pub file: SrsFile,
+    /// Cards dropped because their `file` was an absolute path (a bug of an older version).
+    pub dropped: usize,
+    /// The file was there but could not be used; the app must tell the user.
+    pub unreadable: Option<Unreadable>,
+}
+
+/// A schedule file that exists but could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreadable {
+    /// It was not a schedule (bad JSON, not UTF-8, the wrong shape): it was moved aside to this
+    /// path, untouched, and the schedule starts empty. Nothing is lost: the user (or a tool) can
+    /// still recover the cards from it.
+    KeptAs(PathBuf),
+    /// It could not be read nor moved aside (permissions, a lock). It is still in place, and
+    /// [`save`] must not be called over it this session: the reason is here.
+    Stuck(String),
+}
+
+/// Reads the schedule. A missing file is an empty schedule.
+///
+/// A file that is there but is not a schedule is **never** replaced by an empty one: it is renamed
+/// to `srs.json.corrupt-<date>-<time>` beside it ([`Unreadable::KeptAs`]) before the empty schedule
+/// starts, so the next save cannot erase months of reviews; when even that fails the result says
+/// so ([`Unreadable::Stuck`]). Cards whose `file` is an absolute path (a bug of an older version)
+/// are dropped and counted.
+pub fn load(path: &Path) -> Loaded {
+    let empty = |unreadable| Loaded { file: SrsFile::default(), dropped: 0, unreadable };
+    let text = match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return empty(None),
+        Err(error) => {
+            log::warn!("srs: cannot read {}: {error}", path.display());
+            return empty(Some(Unreadable::Stuck(error.to_string())));
+        }
+    };
+    let value = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let cards = value.as_ref().and_then(Value::as_object).and_then(|object| match object.get("cards") {
+        None => Some(None),
+        Some(cards) => cards.as_object().map(Some),
+    });
+    let (Some(value), Some(cards)) = (value.as_ref(), cards) else {
+        log::warn!("srs: {} is not a review schedule; keeping it aside and starting an empty one", path.display());
+        return empty(Some(set_aside(path)));
     };
     let mut file = SrsFile::default();
     if let Some(version) = value.get("version").and_then(Value::as_u64) {
         file.version = version as u32;
     }
-    let Some(cards) = value.get("cards").and_then(Value::as_object) else { return (file, 0) };
+    let Some(cards) = cards else { return Loaded { file, dropped: 0, unreadable: None } };
 
     for (id, card) in cards {
         let Some(object) = card.as_object() else { continue };
@@ -319,7 +360,32 @@ pub fn load(path: &Path) -> (SrsFile, usize) {
     for id in absolute {
         file.cards.remove(&id);
     }
-    (file, dropped)
+    Loaded { file, dropped, unreadable: None }
+}
+
+/// Moves an unreadable schedule out of the way, to `<name>.corrupt-<date>-<time>` (with a number
+/// when that name is taken), so a fresh schedule can be written without destroying it.
+fn set_aside(path: &Path) -> Unreadable {
+    let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| "srs.json".to_string());
+    let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let free =
+        (1..100u32)
+            .map(|n| {
+                if n == 1 {
+                    path.with_file_name(format!("{name}.corrupt-{stamp}"))
+                } else {
+                    path.with_file_name(format!("{name}.corrupt-{stamp}-{n}"))
+                }
+            })
+            .find(|candidate| !candidate.exists());
+    let Some(kept) = free else { return Unreadable::Stuck(format!("no free name to keep {} aside", path.display())) };
+    match std::fs::rename(path, &kept) {
+        Ok(()) => Unreadable::KeptAs(kept),
+        Err(error) => {
+            log::warn!("srs: cannot keep {} aside: {error}", path.display());
+            Unreadable::Stuck(error.to_string())
+        }
+    }
 }
 
 fn looks_absolute(file: &str) -> bool {
@@ -376,18 +442,11 @@ fn json_string(value: &str) -> String {
     Value::String(value.to_string()).to_string()
 }
 
-/// Writes the file the way a note is written: a temp file beside it, then a rename, so a crash in
-/// the middle cannot truncate months of scheduling.
+/// Writes the file the way a note is written: a synced temp file beside it, then a rename, so a
+/// crash in the middle cannot truncate months of scheduling. A failed write is an error and the
+/// old file stays as it was - never a write in place.
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
-    let temp = path.with_extension("json.saving");
-    std::fs::write(&temp, content)?;
-    match std::fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let _ = std::fs::remove_file(&temp);
-            std::fs::write(path, content)
-        }
-    }
+    localnotebook_atomic::write(path, content.as_bytes())
 }
 
 /// A number the way JavaScript prints it: an integral value keeps no decimal point only when it
@@ -946,8 +1005,9 @@ mod tests {
         assert!(text.starts_with("{\n  \"version\": 1,\n  \"cards\": {"), "{text}");
         assert!(text.contains("\"file\": \"Sepse.md\""), "{text}");
         assert!(text.contains("\"suspended\": true"), "{text}");
-        let (again, dropped) = load(&path);
+        let Loaded { file: again, dropped, unreadable } = load(&path);
         assert_eq!(dropped, 0);
+        assert_eq!(unreadable, None);
         assert_eq!(again, file);
         let _ = std::fs::remove_file(&path);
     }
@@ -965,7 +1025,7 @@ mod tests {
         )
         .expect("write");
 
-        let (file, dropped) = load(&path);
+        let Loaded { file, dropped, .. } = load(&path);
         assert_eq!(dropped, 0);
         assert_eq!(file.version, 1);
         assert_eq!(file.cards.len(), 2);
@@ -979,7 +1039,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("read");
         assert!(text.contains("\"interval\": 1.0"), "{text}");
         assert_eq!(text.matches("\"suspended\": true").count(), 1, "{text}");
-        let (again, _) = load(&path);
+        let again = load(&path).file;
         assert_eq!(again, file);
         let _ = std::fs::remove_file(&path);
     }
@@ -988,11 +1048,39 @@ mod tests {
     fn an_unreadable_file_is_an_empty_schedule() {
         let path = std::env::temp_dir().join(format!("localnotebook-srs-bad-{}.json", std::process::id()));
         std::fs::write(&path, "isto não é json").expect("write");
-        let (file, dropped) = load(&path);
+        let Loaded { file, dropped, unreadable } = load(&path);
         assert!(file.cards.is_empty());
         assert_eq!(dropped, 0);
-        let _ = std::fs::remove_file(&path);
-        assert!(load(Path::new("nao-existe.json")).0.cards.is_empty());
+        let Some(Unreadable::KeptAs(kept)) = unreadable else { panic!("the bad file was not kept aside: {unreadable:?}") };
+        let _ = std::fs::remove_file(&kept);
+        let missing = load(Path::new("nao-existe.json"));
+        assert!(missing.file.cards.is_empty());
+        assert_eq!(missing.unreadable, None, "a missing file is not a corrupt one");
+    }
+
+    #[test]
+    fn a_corrupt_schedule_is_kept_aside_not_overwritten() {
+        let directory = std::env::temp_dir().join(format!("localnotebook-srs-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("temp dir");
+        let path = directory.join("srs.json");
+        std::fs::write(&path, "{\"version\": 1, \"cards\": {\"a\": ").expect("write");
+        let loaded = load(&path);
+        assert!(loaded.file.cards.is_empty());
+        assert!(matches!(loaded.unreadable, Some(Unreadable::KeptAs(_))), "{:?}", loaded.unreadable);
+        assert!(!path.exists(), "the bad file is still where a save would overwrite it");
+        let kept: Vec<std::path::PathBuf> = std::fs::read_dir(&directory)
+            .expect("list")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|kept| kept.file_name().is_some_and(|name| name.to_string_lossy().starts_with("srs.json.corrupt-")))
+            .collect();
+        assert_eq!(kept.len(), 1, "the unreadable schedule was not kept aside");
+        assert_eq!(std::fs::read_to_string(&kept[0]).expect("read"), "{\"version\": 1, \"cards\": {\"a\": ");
+        // A save after that writes a fresh file and never touches the copy.
+        save(&path, &SrsFile::default()).expect("save");
+        assert_eq!(std::fs::read_to_string(&kept[0]).expect("read"), "{\"version\": 1, \"cards\": {\"a\": ");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -1003,7 +1091,7 @@ mod tests {
             r#"{"version":1,"cards":{"a":{"file":"C:/vault/Nota.md","q":"P","ease":2.5,"interval":0,"reps":0,"due":"2026-07-21","lapses":0}}}"#,
         )
         .expect("write");
-        let (file, dropped) = load(&path);
+        let Loaded { file, dropped, .. } = load(&path);
         assert_eq!(dropped, 1);
         assert!(file.cards.is_empty());
         let _ = std::fs::remove_file(&path);

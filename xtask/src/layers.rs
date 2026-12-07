@@ -45,6 +45,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("xtask", Class::Exempt),
     // Note format: text in, blocks out. Depends on no workspace crate at all.
     ("md", Class::Standalone),
+    // Atomic file replacement (synced temp file + rename). Depends on no workspace crate at all.
+    ("atomic", Class::Standalone),
     // The vault: the folder scan, the index, link resolution, safe writes. Uses the note format.
     ("vault", Class::Layer(3)),
     // Markdown editing commands: pure text transforms, no UI, no filesystem.

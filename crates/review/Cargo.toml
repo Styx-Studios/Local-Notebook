@@ -17,3 +17,5 @@ chrono = { workspace = true }
 # srs.json: the one state file shared with OpenObsidianAndroid.
 serde_json = { workspace = true }
 log = { workspace = true }
+# srs.json is written the way a note is: a synced temp file, then a rename.
+localnotebook-atomic = { workspace = true }

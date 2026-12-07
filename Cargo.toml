@@ -48,6 +48,7 @@ local-ai = { path = "libs/local-ai" }
 
 # the app's own layers (crates/localnotebook-*)
 localnotebook-ai = { path = "crates/ai" }
+localnotebook-atomic = { path = "crates/atomic" }
 localnotebook-convert = { path = "crates/convert" }
 localnotebook-editor = { path = "crates/editor" }
 localnotebook-md = { path = "crates/md" }
