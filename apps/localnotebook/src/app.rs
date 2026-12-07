@@ -812,8 +812,8 @@ impl LocalApp {
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(ui.ctx(), |ui| {
-                        ui.label(tl!("Note name"));
-                        let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(300.0));
+                        let label = ui.label(tl!("Note name"));
+                        let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(300.0)).labelled_by(label.id);
                         if !focused {
                             response.request_focus();
                             focused = true;
@@ -879,8 +879,8 @@ impl LocalApp {
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(ui.ctx(), |ui| {
-                        ui.label(tl!("Note name"));
-                        let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0));
+                        let label = ui.label(tl!("Note name"));
+                        let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0)).labelled_by(label.id);
                         if !focused {
                             response.request_focus();
                             focused = true;
