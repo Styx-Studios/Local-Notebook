@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/app-icon/hicolor/128x128/apps/com.localobsidian.app.png" width="96" height="96" alt="Local Notebook icon">
+  <img src="assets/app-icon/localnotebook-1024.png" width="96" height="96" alt="Local Notebook icon">
 </p>
 
 <h1 align="center">Local Notebook</h1>
@@ -10,14 +10,6 @@
   <a href="ROADMAP.md">Roadmap and status</a> ·
   <a href="#where-it-comes-from">Where it comes from</a> ·
   <a href="#how-it-is-made">How it is made</a>
-</p>
-
-<!-- README-SHOT: a real vault, note in Split view (editor + reading), sidebar with tree and tags; dark and light -->
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/main-dark.png">
-    <img src="docs/images/readme/main-light.png" width="820" alt="Local Notebook with a note open in split view">
-  </picture>
 </p>
 
 Local Notebook is not affiliated with Obsidian or Dynalist Inc. It opens the same kind of vault (a
