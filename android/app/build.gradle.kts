@@ -23,8 +23,8 @@ android {
         applicationId = "com.openobsidian.android"
         minSdk = 28
         targetSdk = 34
-        versionCode = 39
-        versionName = "1.13.3"
+        versionCode = 40
+        versionName = "1.13.4"
 
         vectorDrawables { useSupportLibrary = true }
     }
