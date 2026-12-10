@@ -312,6 +312,12 @@
     <string name="update_error_digest">la descarga no coincide con el checksum publicado en GitHub y fue descartada</string>
     <string name="update_error_storage">no se pudo guardar la descarga</string>
     <string name="update_error_install">la instalación no se completó</string>
+    <string name="update_refused_blocked">el dispositivo bloqueó la instalación (una política del dispositivo o una app de seguridad). Revisa esos ajustes o consulta a quien administra el dispositivo</string>
+    <string name="update_refused_conflict">esta actualización no coincide con la app instalada: se instaló desde otra fuente o con otra firma, o la versión instalada es más nueva. Desinstala Local Notebook e instala la versión más nueva desde la página de releases en GitHub. Al desinstalar se pierden los ajustes y el índice de búsqueda; tu vault y tus notas se conservan</string>
+    <string name="update_refused_incompatible">este dispositivo no es compatible con la actualización</string>
+    <string name="update_refused_invalid">el archivo descargado no es un paquete válido. Inténtalo de nuevo</string>
+    <string name="update_refused_storage">no hay espacio suficiente en el dispositivo para instalarla. Libera espacio e inténtalo de nuevo</string>
+    <string name="update_refused_timeout">la instalación tardó demasiado. Inténtalo de nuevo</string>
     <string name="update_banner">Local Notebook %1$s está disponible</string>
     <string name="update_action">Actualizar</string>
     <string name="update_action_version">Actualizar a %1$s</string>
