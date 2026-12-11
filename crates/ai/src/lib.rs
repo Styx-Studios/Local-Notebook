@@ -126,6 +126,16 @@ impl Stream {
         Self { deltas, done, cancelled }
     }
 
+    /// A stream over channels the caller feeds: the seam the app's tests use to stand in for a
+    /// provider (no thread, no network). `cancelled` is the flag [`Stream::cancel`] raises.
+    pub fn from_parts(
+        deltas: Receiver<String>,
+        done: Receiver<Result<String, String>>,
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self { deltas, done, cancelled }
+    }
+
     /// What arrived since the last frame, and the final result once there is one.
     pub fn poll(&self) -> (Vec<String>, Option<Result<String, String>>) {
         let mut pieces = Vec::new();

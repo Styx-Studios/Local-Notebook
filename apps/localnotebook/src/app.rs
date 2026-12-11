@@ -1818,7 +1818,8 @@ impl LocalApp {
             self.palette.toggle();
             wake = true;
         }
-        let mut escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        // The flashcards dialog is drawn over everything and takes Escape for itself (it closes).
+        let mut escape = ctx.input(|input| input.key_pressed(egui::Key::Escape)) && !self.flashcards.open;
         if escape && self.vault.find.open {
             // The find bar closes before anything else looks at Escape.
             self.vault.find.close();

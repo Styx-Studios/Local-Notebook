@@ -151,6 +151,11 @@ impl Flashcards {
         if !self.open {
             return;
         }
+        // Escape leaves the dialog in every state, the generation included (which it cancels).
+        if ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.close();
+            return;
+        }
         // The answer arrives on a worker thread; polling it here keeps the dialog alive while it
         // streams and lets the strip show the tail.
         if let Status::Asking(stream) = &self.status {
@@ -243,7 +248,10 @@ impl Flashcards {
                     if ui.add_enabled(ready, egui::Button::new(tl!("Create"))).clicked() {
                         create = true;
                     }
-                    if ui.button(tl!("Cancel")).clicked() {
+                    // Once the note exists there is nothing to cancel: the way out is "Close", and the
+                    // note stays (Undo is the button that removes it).
+                    let dismiss = if self.created.is_some() { tl!("Close") } else { tl!("Cancel") };
+                    if ui.button(dismiss).clicked() {
                         cancel = true;
                     }
                     if let Some(created) = &self.created {
@@ -265,10 +273,24 @@ impl Flashcards {
         if create && ready {
             self.ask(chat);
         }
-        if cancel {
-            self.open = false;
+        // `open` is false when the window's own X was clicked. Both ways out go through `close`, after
+        // everything else this frame (setting `self.open` back from `open` here is what used to undo
+        // the Cancel button).
+        if cancel || !open {
+            self.close();
         }
-        self.open = open;
+    }
+
+    /// Closes the dialog from any state: a request still running is cancelled (it would keep
+    /// spending the user's tokens for an answer nobody reads), and the next start begins clean.
+    pub fn close(&mut self) {
+        if let Status::Asking(stream) = &self.status {
+            stream.cancel();
+        }
+        self.status = Status::Idle;
+        self.partial.clear();
+        self.started = None;
+        self.open = false;
     }
 
     /// Starts the streaming request.
@@ -283,6 +305,16 @@ impl Flashcards {
         self.created = None;
         self.started = Some(Instant::now());
         self.status = Status::Asking(Box::new(ai::Stream::start(connection, history)));
+    }
+
+    /// Puts the dialog in the "asking" state over a stream the test feeds (no provider, no network).
+    #[cfg(test)]
+    pub(crate) fn ask_with(&mut self, stream: ai::Stream) {
+        self.partial.clear();
+        self.error = None;
+        self.created = None;
+        self.started = Some(Instant::now());
+        self.status = Status::Asking(Box::new(stream));
     }
 
     /// The system + user messages the action sends.

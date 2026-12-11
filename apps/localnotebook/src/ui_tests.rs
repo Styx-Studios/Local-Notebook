@@ -1110,6 +1110,97 @@ fn the_flashcards_dialog_names_the_note_it_will_create() {
     harness.get_by_label("Cancel");
 }
 
+type FlashcardsHarness = Harness<'static, (VaultState, crate::flashcards::Flashcards, crate::ai_ui::Chat)>;
+
+/// The flashcards dialog alone, started on `MOC.md` of a scratch vault (no connection, no network).
+fn flashcards_harness(tag: &str) -> (Scratch, FlashcardsHarness) {
+    let scratch = Scratch::new(tag, &[("MOC.md", "# MOC\n\ncorpo\n")]);
+    let mut state = VaultState::default();
+    state.open(scratch.0.clone()).expect("open the vault");
+    state.open_note(&scratch.0.join("MOC.md"));
+    let mut action = crate::flashcards::Flashcards::default();
+    action.start(&state, None);
+    let chat = crate::ai_ui::Chat::default();
+    let mut harness = Harness::builder().with_size(egui::vec2(900.0, 620.0)).build_ui_state(
+        |ui, (state, action, chat): &mut (VaultState, crate::flashcards::Flashcards, crate::ai_ui::Chat)| {
+            action.dialog(ui, state, chat);
+        },
+        (state, action, chat),
+    );
+    harness.run_steps(2);
+    (scratch, harness)
+}
+
+/// The senders behind a test stream: kept alive so the stream stays "still answering".
+type StreamFeed = (std::sync::mpsc::Sender<String>, std::sync::mpsc::Sender<Result<String, String>>);
+
+/// A stream that never answers, with the flag its `cancel` raises (a provider stand-in).
+fn silent_stream() -> (localnotebook_ai::Stream, std::sync::Arc<std::sync::atomic::AtomicBool>, StreamFeed) {
+    let (deltas_tx, deltas) = std::sync::mpsc::channel();
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    (localnotebook_ai::Stream::from_parts(deltas, done, cancelled.clone()), cancelled, (deltas_tx, done_tx))
+}
+
+#[test]
+fn the_flashcards_dialog_closes_from_cancel_before_anything_was_created() {
+    let (_scratch, mut harness) = flashcards_harness("flashcards-cancel");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(2);
+    assert!(!harness.state().1.open, "Cancel closes the dialog");
+    assert!(harness.query_by_label("Create").is_none(), "and it is gone from the screen");
+}
+
+#[test]
+fn the_flashcards_dialog_closes_after_created_from_its_button_and_from_escape() {
+    let answer = r#"{"cards":[{"question":"P","answer":"R"}]}"#;
+    // The button: after "Created", the way out is named Close and it closes.
+    let (scratch, mut harness) = flashcards_harness("flashcards-created-button");
+    {
+        let (state, action, _) = harness.state_mut();
+        action.apply(state, answer);
+    }
+    harness.run_steps(2);
+    harness.get_by_label_contains("Created");
+    harness.get_by_label("Close").click();
+    harness.run_steps(2);
+    assert!(!harness.state().1.open, "Close closes the dialog after the note was created");
+    assert!(scratch.0.join("MOC AI.md").exists(), "closing keeps the note it created");
+    drop(harness);
+    drop(scratch);
+
+    // Escape does the same.
+    let (scratch, mut harness) = flashcards_harness("flashcards-created-escape");
+    {
+        let (state, action, _) = harness.state_mut();
+        action.apply(state, answer);
+    }
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().1.open, "Escape closes the dialog after the note was created");
+    assert!(scratch.0.join("MOC AI.md").exists());
+}
+
+#[test]
+fn escape_and_the_window_x_close_the_flashcards_dialog_while_it_asks_and_cancel_the_request() {
+    for (tag, by_escape) in [("flashcards-asking-escape", true), ("flashcards-asking-x", false)] {
+        let (_scratch, mut harness) = flashcards_harness(tag);
+        let (stream, cancelled, _keep) = silent_stream();
+        harness.state_mut().1.ask_with(stream);
+        harness.run_steps(2);
+        harness.get_by_label("Stop");
+        if by_escape {
+            harness.key_press(egui::Key::Escape);
+        } else {
+            harness.get_by_label("Close window").click();
+        }
+        harness.run_steps(2);
+        assert!(!harness.state().1.open, "{tag}: the dialog closes while the model is answering");
+        assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed), "{tag}: closing stops spending the user's tokens");
+    }
+}
+
 #[test]
 fn a_query_block_expands_when_asked() {
     // Twenty notes match; the block shows a dozen and offers the rest, which is the one thing the
