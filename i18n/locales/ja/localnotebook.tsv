@@ -384,3 +384,13 @@
 	Ask about this note. Write another note's title, or [[its title]], to send it too.	このノートについて聞いてください。ほかのノートのタイトルか [[タイトル]] を書くと、そのノートも送られます。
 	Notes sent with the last question: {notes}	前回の質問と一緒に送ったノート: {notes}
 	{name} (cut)	{name}（一部）
+	The provider refused the API key.	プロバイダーが API キーを拒否しました。
+	The provider did not find the model or the address.	プロバイダーがモデルまたはアドレスを見つけられませんでした。
+	The provider's limit was reached. Wait a moment and retry.	プロバイダーの上限に達しました。少し待ってから再試行してください。
+	The provider is unavailable right now. Retry in a moment.	プロバイダーは現在利用できません。しばらくしてから再試行してください。
+	The provider took too long to answer.	プロバイダーの応答に時間がかかりすぎました。
+	Could not reach the provider. Check the address and the network.	プロバイダーに接続できませんでした。アドレスとネットワークを確認してください。
+	The provider answered with an error.	プロバイダーがエラーを返しました。
+	Details	詳細
+	No AI connection yet.	AI 接続がまだありません。
+	Set up the connection	接続を設定

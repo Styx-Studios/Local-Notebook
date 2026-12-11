@@ -110,7 +110,7 @@ impl Chat {
             ui.label(egui::RichText::new(self.attached_notice()).small().weak());
         }
         ui.separator();
-        match self.panel.show(ui, &labels) {
+        match self.panel.show_with(ui, &labels, &chat_texts()) {
             ui::ChatAction::None => {}
             ui::ChatAction::Send | ui::ChatAction::Retry => self.start(state),
             ui::ChatAction::Stop => self.stop(),
@@ -166,8 +166,9 @@ impl Chat {
     fn start(&mut self, state: &VaultState) {
         let Some(lines) = self.panel.take_request() else { return };
         let lines = self.with_vault(lines, state);
-        let Some(connection) = self.connection.clone() else {
-            self.panel.finish(Err(tl!("configure the connection first").to_string()));
+        // No connection, or one without a model: the failure offers the way to the connections form.
+        let Some(connection) = self.connection.clone().filter(|_| self.ready()) else {
+            self.panel.finish_unconfigured(tl!("No AI connection yet."));
             return;
         };
         let messages: Vec<ai::Msg> = lines
@@ -406,7 +407,7 @@ fn chat_labels<'a>(model: &'a str, ready: bool, replaces: bool) -> ui::ChatLabel
     ui::ChatLabels {
         title: tl!("AI"),
         not_configured: tl!("not configured"),
-        configure: tl!("configure the connection first"),
+        configure: tl!("Set up the connection"),
         settings: tl!("Settings"),
         clear: tl!("Clear"),
         close: tl!("Close"),
@@ -421,6 +422,20 @@ fn chat_labels<'a>(model: &'a str, ready: bool, replaces: bool) -> ui::ChatLabel
         model,
         suggestions: &[],
         to_end: tl!("to the end"),
+    }
+}
+
+/// The panel's sentences for a failed request, in the app's language.
+fn chat_texts() -> ui::ChatTexts<'static> {
+    ui::ChatTexts {
+        key_refused: tl!("The provider refused the API key."),
+        not_found: tl!("The provider did not find the model or the address."),
+        rate_limited: tl!("The provider's limit was reached. Wait a moment and retry."),
+        unavailable: tl!("The provider is unavailable right now. Retry in a moment."),
+        timeout: tl!("The provider took too long to answer."),
+        network: tl!("Could not reach the provider. Check the address and the network."),
+        provider_failed: tl!("The provider answered with an error."),
+        details: tl!("Details"),
     }
 }
 

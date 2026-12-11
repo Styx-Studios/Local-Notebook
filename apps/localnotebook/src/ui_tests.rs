@@ -1411,6 +1411,29 @@ fn the_chat_says_what_it_sees_and_not_the_text_of_notes_nobody_named() {
 }
 
 #[test]
+fn the_chat_without_a_connection_offers_the_connections_form() {
+    // With no connection the failure used to offer Retry alone; it now has the way to the form.
+    let scratch = Scratch::new("chat-unconfigured", &[("Aberta.md", "# Aberta\n")]);
+    let mut state = VaultState::default();
+    state.open(scratch.0.clone()).expect("open the vault");
+    state.open_note(&scratch.0.join("Aberta.md"));
+    // `Chat::default` never reads the user's store: there is no connection at all.
+    let mut chat = crate::ai_ui::Chat::default();
+    chat.open = true;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(460.0, 620.0))
+        .build_ui_state(|ui, (chat, state): &mut (crate::ai_ui::Chat, VaultState)| chat.ui(ui, state), (chat, state));
+    harness.run_steps(2);
+    ask(&mut harness, "Resuma a nota");
+    harness.get_by_label("No AI connection yet.");
+    assert!(!harness.state().0.settings_open);
+
+    harness.get_by_label("Set up the connection").click();
+    harness.run_steps(2);
+    assert!(harness.state().0.settings_open, "the failure's button opens the connections form");
+}
+
+#[test]
 fn the_chat_answer_replaces_the_selection_of_the_source_and_undo_takes_it_back_in_one_step() {
     // The insert button used to append the answer to the end of the note, whatever the caret. Now
     // it goes where the user left the caret, over the selection, and Ctrl+Z undoes it at once.
