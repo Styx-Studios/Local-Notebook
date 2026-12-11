@@ -28,6 +28,9 @@ thread_local! {
     pub(crate) static STORE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// What starts a streaming answer: the shared client in the app, a stand-in in the tests.
+type Backend = Box<dyn FnMut(ai::Connection, Vec<ai::Msg>) -> ai::Stream>;
+
 /// The chat beside the note.
 pub struct Chat {
     pub open: bool,
@@ -40,6 +43,9 @@ pub struct Chat {
     stream: Option<ai::Stream>,
     /// A model list fetched from the provider, waiting for the form.
     models_job: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
+    backend: Backend,
+    /// The other notes the last request carried (name, cut to fit), named above the panel.
+    attached: Vec<(String, bool)>,
 }
 
 impl Default for Chat {
@@ -55,6 +61,8 @@ impl Default for Chat {
             connection: None,
             stream: None,
             models_job: None,
+            backend: Box::new(ai::Stream::start),
+            attached: Vec::new(),
         }
     }
 }
@@ -98,12 +106,18 @@ impl Chat {
         if strip_action == ui::StripAction::Stop {
             self.stop();
         }
+        if !self.attached.is_empty() {
+            ui.label(egui::RichText::new(self.attached_notice()).small().weak());
+        }
         ui.separator();
         match self.panel.show(ui, &labels) {
             ui::ChatAction::None => {}
-            ui::ChatAction::Send | ui::ChatAction::Retry => self.start(),
+            ui::ChatAction::Send | ui::ChatAction::Retry => self.start(state),
             ui::ChatAction::Stop => self.stop(),
-            ui::ChatAction::Clear => self.panel.clear(),
+            ui::ChatAction::Clear => {
+                self.panel.clear();
+                self.attached.clear();
+            }
             ui::ChatAction::Insert => {
                 state.message = Some(match self.insert_answer(state) {
                     Ok(()) => tl!("Answer inserted into the note.").to_string(),
@@ -121,9 +135,37 @@ impl Chat {
         Some(ui::ContextSource::new(ui::ContextKind::Note, tl!("the note"), state.buffer.clone(), CONTEXT_LIMIT, ui::Side::Tail))
     }
 
+    /// The line above the panel naming the notes the last question carried.
+    fn attached_notice(&self) -> String {
+        let names: Vec<String> =
+            self.attached.iter().map(|(name, cut)| if *cut { i18n::tr_fmt("{name} (cut)", &[("name", name)]) } else { name.clone() }).collect();
+        i18n::tr_fmt("Notes sent with the last question: {notes}", &[("notes", &names.join(", "))])
+    }
+
+    /// The panel's request with what the model may read besides the open note: the system prompt
+    /// says what it sees (and to say so instead of inventing the rest), and the notes the user named
+    /// in the question or in the turns that go with it travel right before the question.
+    fn with_vault(&mut self, mut lines: Vec<ui::Line>, state: &VaultState) -> Vec<ui::Line> {
+        let asked: Vec<&str> = lines.iter().rev().filter(|line| line.role == ui::Role::User).map(|line| line.text.as_str()).collect();
+        let notes = crate::chat_notes::mentioned(state, &asked);
+        let attached = crate::chat_notes::attach(state, &notes);
+        let system = crate::chat_notes::system_prompt(SYSTEM_PROMPT, state, &attached);
+        match lines.first_mut() {
+            Some(first) if first.role == ui::Role::System => first.text = system,
+            _ => lines.insert(0, ui::Line { role: ui::Role::System, text: system }),
+        }
+        if let Some(message) = crate::chat_notes::attachment_message(&attached) {
+            let at = lines.iter().rposition(|line| line.role == ui::Role::User).unwrap_or(lines.len());
+            lines.insert(at, ui::Line { role: ui::Role::System, text: message });
+        }
+        self.attached = attached.iter().map(|note| (note.name.clone(), note.cut())).collect();
+        lines
+    }
+
     /// Hands the panel's request to the shared client.
-    fn start(&mut self) {
+    fn start(&mut self, state: &VaultState) {
         let Some(lines) = self.panel.take_request() else { return };
+        let lines = self.with_vault(lines, state);
         let Some(connection) = self.connection.clone() else {
             self.panel.finish(Err(tl!("configure the connection first").to_string()));
             return;
@@ -137,7 +179,7 @@ impl Chat {
             })
             .collect();
         self.strip.begin();
-        self.stream = Some(ai::Stream::start(connection, messages));
+        self.stream = Some((self.backend)(connection, messages));
     }
 
     /// Stops a streaming answer; the panel keeps what arrived.
@@ -212,6 +254,13 @@ impl Chat {
         Ok(())
     }
 
+    /// A connection and a stand-in for the provider, for the app's tests (no keychain, no network).
+    #[cfg(test)]
+    pub(crate) fn use_test_backend(&mut self, connection: ai::Connection, backend: Backend) {
+        self.connection = Some(connection);
+        self.backend = backend;
+    }
+
     /// The panel itself, for the app's tests (the crate owns the transcript).
     #[cfg(test)]
     pub(crate) fn panel_mut(&mut self) -> &mut ui::ChatPanel {
@@ -253,6 +302,7 @@ impl Chat {
             Ok(()) => {
                 self.connection = Some(connection);
                 self.panel.clear();
+                self.attached.clear();
                 self.connections.saved();
                 self.settings_open = false;
             }
@@ -365,7 +415,7 @@ fn chat_labels<'a>(model: &'a str, ready: bool, replaces: bool) -> ui::ChatLabel
         insert: if replaces { tl!("Replace selection") } else { tl!("Insert at cursor") },
         retry: tl!("Retry"),
         dismiss: tl!("Close"),
-        empty: tl!("Ask about this note, or about anything."),
+        empty: tl!("Ask about this note. Write another note's title, or [[its title]], to send it too."),
         input_hint: if ready { tl!("Ask about this note...") } else { tl!("configure the connection first") },
         chip: &chip,
         model,

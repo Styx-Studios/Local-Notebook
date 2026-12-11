@@ -1308,6 +1308,108 @@ fn the_chat_panel_shows_the_suite_panel() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// What a stand-in provider received: every request, as (role, text) pairs.
+type Sent = Rc<RefCell<Vec<Vec<(String, String)>>>>;
+
+/// A chat wired to a stand-in provider that records the requests and never answers.
+fn recording_chat() -> (crate::ai_ui::Chat, Sent) {
+    let sent: Sent = Rc::new(RefCell::new(Vec::new()));
+    let sink = sent.clone();
+    let mut chat = crate::ai_ui::Chat::default();
+    chat.open = true;
+    let connection = localnotebook_ai::Connection {
+        id: "test".into(),
+        provider: "custom".into(),
+        label: "test".into(),
+        base_url: "http://127.0.0.1:9/v1".into(),
+        model: "pequeno".into(),
+    };
+    chat.use_test_backend(
+        connection,
+        Box::new(move |_, messages| {
+            let lines = messages
+                .into_iter()
+                .map(|message| match message {
+                    localnotebook_ai::Msg::System(text) => ("system".to_string(), text),
+                    localnotebook_ai::Msg::User(text) => ("user".to_string(), text),
+                    localnotebook_ai::Msg::Assistant(text) => ("assistant".to_string(), text),
+                })
+                .collect();
+            sink.borrow_mut().push(lines);
+            silent_stream().0
+        }),
+    );
+    (chat, sent)
+}
+
+type ChatHarness = Harness<'static, (crate::ai_ui::Chat, VaultState)>;
+
+/// The chat panel over a vault of three notes, `Aberta.md` open.
+fn chat_over_vault(tag: &str) -> (Scratch, ChatHarness, Sent) {
+    let scratch = Scratch::new(
+        tag,
+        &[
+            ("Aberta.md", "# Aberta\n\nA nota que está na tela.\n"),
+            ("Receitas/Bolo de cenoura.md", "# Bolo de cenoura\n\nForno a 180 graus por 40 minutos.\n"),
+            ("Senhas do cofre.md", "# Cofre\n\nO código do cofre é 4711.\n"),
+        ],
+    );
+    let mut state = VaultState::default();
+    state.open(scratch.0.clone()).expect("open the vault");
+    state.open_note(&scratch.0.join("Aberta.md"));
+    let (chat, sent) = recording_chat();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(460.0, 620.0))
+        .build_ui_state(|ui, (chat, state): &mut (crate::ai_ui::Chat, VaultState)| chat.ui(ui, state), (chat, state));
+    harness.run_steps(2);
+    (scratch, harness, sent)
+}
+
+/// Types `question` in the composer and sends it with Enter.
+fn ask(harness: &mut ChatHarness, question: &str) {
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).focus();
+    harness.run_steps(1);
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).type_text(question);
+    harness.run_steps(1);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(2);
+}
+
+/// The text of every message of the last request, joined.
+fn last_request(sent: &Sent) -> (String, String) {
+    let all = sent.borrow();
+    let request = all.last().expect("a request reached the provider");
+    let system = request.first().map(|(_, text)| text.clone()).unwrap_or_default();
+    let whole = request.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n---\n");
+    (system, whole)
+}
+
+#[test]
+fn the_chat_sends_a_note_named_in_the_question_and_says_so() {
+    // A small model asked about a note it could not see invented its content. The note named by
+    // [[wikilink]] or by its title is sent with the question, read-only, and the panel names it.
+    let (_scratch, mut harness, sent) = chat_over_vault("chat-attach");
+    ask(&mut harness, "O que diz a nota [[Senhas do cofre]]? E o bolo de cenoura?");
+    let (_, whole) = last_request(&sent);
+    assert!(whole.contains("4711"), "the note named by wikilink went with the question: {whole}");
+    assert!(whole.contains("180 graus"), "the note named by its title went too: {whole}");
+    assert!(whole.contains("A nota que está na tela"), "and the open note, as before");
+    harness.get_by_label_contains("Senhas do cofre, Bolo de cenoura");
+}
+
+#[test]
+fn the_chat_says_what_it_sees_and_not_the_text_of_notes_nobody_named() {
+    let (_scratch, mut harness, sent) = chat_over_vault("chat-sees");
+    ask(&mut harness, "O que tem na minha nota de senhas?");
+    let (system, whole) = last_request(&sent);
+    assert!(system.contains("the open note \"Aberta\""), "the prompt names the note the model sees: {system}");
+    assert!(system.contains("cannot see"), "and tells it to say so about any other: {system}");
+    assert!(system.contains("Never guess or invent"), "{system}");
+    assert!(system.contains("- Senhas do cofre") && system.contains("- Receitas/Bolo de cenoura"), "the vault's titles: {system}");
+    assert!(!whole.contains("4711") && !whole.contains("180 graus"), "no note text went that the user did not name: {whole}");
+    assert!(harness.query_by_label_contains("Notes sent with the last question").is_none(), "nothing attached, nothing announced");
+}
+
 #[test]
 fn the_chat_answer_replaces_the_selection_of_the_source_and_undo_takes_it_back_in_one_step() {
     // The insert button used to append the answer to the end of the note, whatever the caret. Now

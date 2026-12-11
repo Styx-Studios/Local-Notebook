@@ -42,7 +42,11 @@ list what changed in each version.
   of a document) shows it in the file manager. They still are not notes: search, wikilinks and backlinks do not see
   them.
 - **AI** (`AI → Chat about the note`): chat panel that sends the open note as context and receives the answer in
-  chunks (SSE), with `Send`, `Stop`, `Clear` and a button that puts the last answer into the note as Markdown, in
+  chunks (SSE). Another note goes along, read-only, when the question names it — its title as a whole word (four
+  characters or more) or a `[[wikilink]]` — up to three notes and 8,000 characters, and a line above the panel names
+  the notes the last question carried; the prompt lists the vault's titles and tells the model it cannot see any
+  other note and must say so instead of inventing it. Never the whole vault, and the chat writes only into the open
+  note. The panel has `Send`, `Stop`, `Clear` and a button that puts the last answer into the note as Markdown, in
   one undo step: `Replace selection` over the source's selection, `Insert at cursor` at its caret (the end of the
   note when only the reading view is open). The prompt tells the model its answer goes into a Markdown note, so a
   request for text gets just the text, with no preamble. The connection (`AI → Connection…`) accepts
@@ -77,7 +81,8 @@ list what changed in each version.
   model writes `> [!card] pergunta` + `> ==resposta==` from the open note and the result goes to **a new note next
   to it** (`<note> AI.md`), with the frontmatter and tags inherited plus `flashcards-ai`; the original note is not
   touched and undo deletes only the created one. The dialog chooses cards per section (1/2/3/5) and language, shows
-  the stream with Stop, and reopens with the reason if the engine fails.
+  the stream with Stop, and reopens with the reason if the engine fails. `Cancel` (`Close` once the note exists), `Esc`
+  and the window's X close it in every state; closing while the model answers cancels the request.
 - **Vault diagnostics** (`View → Vault diagnostics`): links that point to a nonexistent note (with who wrote them),
   orphan notes (no incoming or outgoing link) and duplicate names in different folders — each line opens the note.
 - **Connections** (`View → Show the connections`): the open note in the center and its direct connections (outgoing and

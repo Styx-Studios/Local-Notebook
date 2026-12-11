@@ -35,7 +35,8 @@ crash never leaves half a note.
 - Flashcards from callouts and cloze deletions, reviewed with SM-2 scheduling; the Android app reviews
   the same cards.
 - Import `.odt` and `.docx` as notes; export a note as HTML or as a PDF with real, selectable text.
-- Optional AI chat and flashcard generation with your own provider.
+- Optional AI chat (about the open note, plus the notes you name in the question) and flashcard generation
+  with your own provider.
 - Interface in English, Portuguese, Spanish and Japanese; system, light or dark theme.
 
 The full list, what it deliberately does not do (plugins, built-in PDF viewer, rendered math) and

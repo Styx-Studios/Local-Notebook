@@ -14,6 +14,7 @@ mod ai_ui;
 mod app;
 mod automation;
 mod calendar;
+mod chat_notes;
 mod completions;
 mod connections;
 mod diagnostics_ui;

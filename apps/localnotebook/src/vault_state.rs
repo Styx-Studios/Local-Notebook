@@ -586,6 +586,15 @@ impl VaultState {
         vault::resolve_note(&self.files, target, self.active.as_deref(), Some(&self.index.aliases))
     }
 
+    /// The text of the note at `path`: the editor's buffer for the open note (what the reader sees,
+    /// saved or not), the vault's copy for any other.
+    pub fn text_of(&self, path: &Path) -> Option<&str> {
+        if self.active.as_deref() == Some(path) {
+            return Some(&self.buffer);
+        }
+        self.contents.get(path).map(String::as_str)
+    }
+
     /// The markdown of the note a raw wikilink target points at (what an `![[embed]]` needs).
     pub fn content_for(&self, target: &str) -> Option<String> {
         let file = self.resolve(target)?;
