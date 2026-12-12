@@ -35,6 +35,15 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with(path, bytes, &SYSTEM)
 }
 
+/// Writes `bytes` to `path` only if nothing is there: a synced temp file, then a hard link to the
+/// target (which the filesystem refuses when the name is taken), then the temp file goes. An
+/// existing file is never replaced: the error is [`io::ErrorKind::AlreadyExists`] and the file is
+/// untouched. On a filesystem without hard links (FAT, some network shares) it falls back to
+/// [`write`]'s rename, after checking the name is still free.
+pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_new_with(path, bytes, &SYSTEM)
+}
+
 /// Whether `name` is the name of a staging file [`write`] creates.
 pub fn is_staging_name(name: &str) -> bool {
     name.starts_with('.') && name.ends_with(STAGING_SUFFIX)
@@ -45,9 +54,11 @@ struct Steps {
     create: fn(&Path) -> io::Result<File>,
     fill: fn(&mut File, &[u8]) -> io::Result<()>,
     rename: fn(&Path, &Path) -> io::Result<()>,
+    link: fn(&Path, &Path) -> io::Result<()>,
 }
 
-const SYSTEM: Steps = Steps { create: create_new, fill: fill_and_sync, rename: |from, to| fs::rename(from, to) };
+const SYSTEM: Steps =
+    Steps { create: create_new, fill: fill_and_sync, rename: |from, to| fs::rename(from, to), link: |from, to| fs::hard_link(from, to) };
 
 fn create_new(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
@@ -69,6 +80,42 @@ fn write_with(path: &Path, bytes: &[u8], steps: &Steps) -> io::Result<()> {
     staged.commit(path, steps).map_err(|error| unchanged(error, "cannot replace it (another program may be holding it open)"))?;
     sync_parent(path);
     Ok(())
+}
+
+fn write_new_with(path: &Path, bytes: &[u8], steps: &Steps) -> io::Result<()> {
+    let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a file path", path.display())))?;
+    let shown = name.to_string_lossy().to_string();
+    let mut staged = Staged::create(path, &shown, steps).map_err(|error| unchanged(error, "cannot create a temporary file beside it"))?;
+    let file = staged.file.as_mut().ok_or_else(|| io::Error::other("the temporary file is closed"))?;
+    (steps.fill)(file, bytes).map_err(|error| unchanged(error, "cannot write the temporary file"))?;
+    drop(staged.file.take());
+    match (steps.link)(&staged.path, path) {
+        // The temp file is removed when `staged` drops; the target keeps the bytes.
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
+        Err(error) if no_hard_links(&error) => {
+            // The rename below would replace a file that appeared meanwhile: look first. There is a
+            // window between the look and the rename; on such a filesystem there is no closer one.
+            if path.symlink_metadata().is_ok() {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{shown} already exists")));
+            }
+            staged.commit(path, steps).map_err(|error| unchanged(error, "cannot create it"))?;
+        }
+        Err(error) => return Err(unchanged(error, "cannot create it")),
+    }
+    sync_parent(path);
+    Ok(())
+}
+
+/// A filesystem that has no hard links: FAT and exFAT, some network shares and FUSE mounts.
+fn no_hard_links(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::Unsupported {
+        return true;
+    }
+    // Windows: invalid function (1), not supported (50). Unix: EPERM (1, what Linux's FAT says),
+    // ENOSYS (38), EOPNOTSUPP (95).
+    let codes: &[i32] = if cfg!(windows) { &[1, 50] } else { &[1, 38, 95] };
+    error.raw_os_error().is_some_and(|code| codes.contains(&code))
 }
 
 /// The error of a save that did not happen, saying the old file is still there.
@@ -247,6 +294,42 @@ mod tests {
         assert!(error.to_string().contains("left unchanged"), "{error}");
         assert_eq!(fs::read_to_string(&path).expect("read"), "original");
         assert_eq!(scratch.entries(), ["Nota.md"]);
+    }
+
+    #[test]
+    fn a_new_only_write_creates_the_file_and_leaves_no_temp() {
+        let scratch = Scratch::new("new-only");
+        let path = scratch.0.join("Nota.md");
+        write_new(&path, b"texto").expect("create");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "texto");
+        assert_eq!(scratch.entries(), ["Nota.md"]);
+    }
+
+    #[test]
+    fn a_new_only_write_never_replaces_a_file_that_is_there() {
+        let scratch = Scratch::new("new-only-taken");
+        let path = scratch.note("de outro programa");
+        let error = write_new(&path, b"meu texto").expect_err("must refuse");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).expect("read"), "de outro programa");
+        assert_eq!(scratch.entries(), ["Nota.md"]);
+    }
+
+    fn no_links(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "no hard links here"))
+    }
+
+    #[test]
+    fn without_hard_links_a_new_only_write_renames_and_still_refuses_a_taken_name() {
+        let scratch = Scratch::new("new-only-fat");
+        let free = scratch.0.join("Livre.md");
+        write_new_with(&free, b"texto", &Steps { link: no_links, ..SYSTEM }).expect("create");
+        assert_eq!(fs::read_to_string(&free).expect("read"), "texto");
+        let taken = scratch.note("de outro programa");
+        let error = write_new_with(&taken, b"meu texto", &Steps { link: no_links, ..SYSTEM }).expect_err("must refuse");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&taken).expect("read"), "de outro programa");
+        assert_eq!(scratch.entries(), ["Livre.md", "Nota.md"]);
     }
 
     #[test]

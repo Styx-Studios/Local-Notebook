@@ -27,6 +27,15 @@ pub fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
     localnotebook_atomic::write(path, content.as_bytes())
 }
 
+/// Writes `content` to `path` only if nothing is there, creating the folder it needs: a file that
+/// appeared at `path` is never replaced (the error is `AlreadyExists` and the file is untouched).
+pub fn write_new(path: &Path, content: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    localnotebook_atomic::write_new(path, content.as_bytes())
+}
+
 /// Creates `dir/<name>.md` with a title line, like the upstream `file:create`. Refuses a name that
 /// is empty, holds a path separator, or already exists - a note is never silently overwritten.
 pub fn create_note(dir: &Path, name: &str) -> io::Result<PathBuf> {
