@@ -107,6 +107,8 @@ class InstallHandoffTest {
         assertFalse(h.expired(now + OPEN_TIMEOUT_MS))
         h.paused()
         assertEquals(Resume.Idle, h.resumed("1.14.1"))
+        // A delivery waiting for the app to come back is cancelled too.
+        h.paused()
         assertFalse(h.deliverNow(apk()))
         h.cancel()
         assertEquals(Resume.Idle, h.resumed("1.14.1"))
