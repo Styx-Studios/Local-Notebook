@@ -893,9 +893,27 @@ impl LocalApp {
                     });
                 if submitted && !name.trim().is_empty() {
                     match self.vault.rename_active(name.trim()) {
-                        Ok(count) => self.vault.message = Some(i18n::tr_fmt("{count} links updated", &[("count", &count.to_string())])),
+                        Ok(renamed) => {
+                            // Where the unsaved text went (a conflict copy, a note written back)
+                            // stays in front of the link count.
+                            let mut parts = Vec::new();
+                            if renamed.saved != crate::vault_state::Saved::Written
+                                && let Some(said) = self.vault.message.take()
+                            {
+                                parts.push(said);
+                            }
+                            parts.push(i18n::tr_fmt("{count} links updated", &[("count", &renamed.links.to_string())]));
+                            if renamed.skipped > 0 {
+                                parts.push(i18n::tr_fmt(
+                                    "{count} notes could not be read and were left as they were",
+                                    &[("count", &renamed.skipped.to_string())],
+                                ));
+                            }
+                            self.vault.message = Some(parts.join("; "));
+                        }
                         Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not rename the note"))),
                     }
+                    self.note_own_write();
                 } else if open && !cancel {
                     self.dialog = Some(Dialog::Rename { name, focused });
                 }
@@ -1347,8 +1365,18 @@ impl LocalApp {
 
     fn reload(&mut self) {
         match self.vault.reload() {
-            Ok(()) => self.vault.message = Some(tl!("vault refreshed").to_string()),
+            // A note written back said so itself.
+            Ok(true) => {}
+            Ok(false) => self.vault.message = Some(tl!("vault refreshed").to_string()),
             Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not read the vault"))),
+        }
+        self.note_own_write();
+    }
+
+    /// Our own write is not news from the outside: the watcher must ignore it when it comes back.
+    fn note_own_write(&mut self) {
+        if let Some(path) = self.vault.last_written.take() {
+            self.saved_at = Some((path, std::time::Instant::now()));
         }
     }
 
@@ -1373,10 +1401,7 @@ impl LocalApp {
                 if saved == crate::vault_state::Saved::Written {
                     self.vault.message = Some(tl!("saved").to_string());
                 }
-                // Our own write is not news from the outside: the watcher must ignore it.
-                if let Some(path) = self.vault.last_written.take() {
-                    self.saved_at = Some((path, std::time::Instant::now()));
-                }
+                self.note_own_write();
             }
             Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not save the note"))),
         }
@@ -1407,14 +1432,18 @@ impl LocalApp {
             return;
         }
         match self.vault.reload() {
-            Ok(()) => {
+            Ok(spoke) => {
                 if touches_open {
                     self.vault.reload_open_note();
                 }
-                self.vault.message = Some(tl!("the vault changed on disk and was reloaded").to_string());
+                // A note written back said so itself.
+                if !spoke {
+                    self.vault.message = Some(tl!("the vault changed on disk and was reloaded").to_string());
+                }
             }
             Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not read the vault"))),
         }
+        self.note_own_write();
     }
 
     /// Follows a `[[wikilink]]`: opens the note it names, at the section when it names one.
@@ -1841,9 +1870,7 @@ impl LocalApp {
         self.vault.refresh_search();
         if self.vault.autosave() {
             // The autosave's own write comes back through the watcher; it is not news from outside.
-            if let Some(path) = self.vault.last_written.take() {
-                self.saved_at = Some((path, std::time::Instant::now()));
-            }
+            self.note_own_write();
             wake = true;
         }
         self.chat.poll();

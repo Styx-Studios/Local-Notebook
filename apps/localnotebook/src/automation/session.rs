@@ -246,8 +246,14 @@ pub fn rename_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<
         check(roots, &display(&path), Access::Read)?;
         vault.open_note(&path);
     }
-    let links = vault.rename_active(name).map_err(|e| format!("{name}: {e}"))?;
-    Ok(json!({"name": name, "links": links, "state": state(vault)}))
+    let renamed = vault.rename_active(name).map_err(|e| format!("{name}: {e}"))?;
+    // Where the unsaved text went, when the save before the move did not write the note itself.
+    let saved = match &renamed.saved {
+        crate::vault_state::Saved::Written => Value::Null,
+        crate::vault_state::Saved::Conflict(copy) => json!({"conflictCopy": relative(vault, copy)}),
+        crate::vault_state::Saved::Recreated(note) => json!({"writtenBack": relative(vault, note)}),
+    };
+    Ok(json!({"name": name, "links": renamed.links, "skipped": renamed.skipped, "saved": saved, "state": state(vault)}))
 }
 
 /// Write the open note (`file.save`); a note nobody edited is not written again.

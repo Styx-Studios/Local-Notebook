@@ -380,6 +380,7 @@
 	the note changed on disk; your text was saved as {name}	ノートがディスク上で変更されました。あなたのテキストは {name} として保存されました
 	the note was deleted or moved on disk; your text was saved again as {name}	ノートがディスク上で削除または移動されました。あなたのテキストは {name} として再保存されました
 	the note was deleted or moved on disk and could not be saved again	ノートがディスク上で削除または移動され、再保存できませんでした
+	{count} notes could not be read and were left as they were	{count} 件のノートを読み込めなかったため、そのままにしました
 	the review schedule could not be read; it was kept as {name} and a new one was started	復習スケジュールを読み込めませんでした。{name} として保管し、新しいスケジュールを開始しました
 	the review schedule could not be read and will not be saved	復習スケジュールを読み込めないため、保存しません
 	Notes save themselves as you type. If another program (the phone app, a sync client) changes the open note while you have unsaved text, the note keeps that program's version and your text is saved beside it as "<note> (conflict <date> <time>).md".	ノートは入力中に自動で保存されます。未保存のテキストがある間に別のプログラム（スマホのアプリや同期クライアント）が開いているノートを変更した場合、ノートはそのプログラムの版のままになり、あなたのテキストは隣に「<ノート> (conflict <日付> <時刻>).md」として保存されます。
