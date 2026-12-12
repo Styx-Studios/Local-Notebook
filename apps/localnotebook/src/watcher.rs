@@ -114,10 +114,10 @@ mod tests {
         std::fs::create_dir_all(root.join("Pasta")).expect("folder");
         let own = root.join("Pasta").join("Nota.md");
 
-        assert!(all_own_writes(&[own.clone()], Some(&own)));
+        assert!(all_own_writes(std::slice::from_ref(&own), Some(&own)));
         assert!(all_own_writes(&[root.join("Pasta"), own.clone()], Some(&own)), "the recreated folder is ours");
         assert!(!all_own_writes(&[root.join("Movida")], Some(&own)), "another folder is news");
-        assert!(!all_own_writes(&[own.clone()], None));
+        assert!(!all_own_writes(std::slice::from_ref(&own), None));
         std::fs::remove_dir_all(root.join("Pasta")).expect("remove");
         assert!(!all_own_writes(&[root.join("Pasta")], Some(&own)), "a folder that went away is news");
         let _ = std::fs::remove_dir_all(&root);
