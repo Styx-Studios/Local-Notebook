@@ -38,6 +38,9 @@ pub enum Saved {
     Recreated(PathBuf),
 }
 
+/// How long a write of this window's own is recognised when the folder watch reports it back.
+pub const OWN_WRITE_WINDOW: Duration = Duration::from_secs(3);
+
 /// The open note's file, as a save finds it.
 enum OnDisk {
     /// As this window last read or wrote it.
@@ -515,7 +518,15 @@ impl VaultState {
 
     /// Notes `path` as written (or moved away) by this window, now.
     fn record_write(&mut self, path: &Path) {
-        self.own_writes.push((path.to_path_buf(), Instant::now()));
+        self.record_write_at(path, Instant::now());
+    }
+
+    /// [`Self::record_write`] at a given time. Writes older than [`OWN_WRITE_WINDOW`] are dropped
+    /// first: nobody would recognise them any more, and without a window to drain the list (the
+    /// headless MCP server) it would otherwise grow with every write.
+    fn record_write_at(&mut self, path: &Path, at: Instant) {
+        self.own_writes.retain(|(_, written)| at.saturating_duration_since(*written) < OWN_WRITE_WINDOW);
+        self.own_writes.push((path.to_path_buf(), at));
     }
 
     /// The paths this window wrote since the last call, each with when it was written.
@@ -747,6 +758,10 @@ impl VaultState {
         if let Err(error) = self.reload() {
             log::warn!("vault: cannot re-read the vault after a rename: {error}");
         }
+        // Rewriting a large vault can outlast the window: the move is reported again, fresh, so its
+        // events are still recognised when they arrive.
+        self.record_write(&path);
+        self.record_write(&renamed);
         let (links, skipped) = outcome?;
         Ok(Renamed { to: Some(renamed), links, skipped, saved })
     }
@@ -1658,6 +1673,19 @@ mod tests {
             assert!(own.contains(&scratch.0.join(path)), "{path} missing from {own:?}");
         }
         assert!(!own.contains(&scratch.0.join("Terceira.md")));
+    }
+
+    /// Without a window to drain them (the headless MCP server), the own writes are pruned as they
+    /// come: the list never holds more than the window covers.
+    #[test]
+    fn own_writes_older_than_the_window_are_dropped() {
+        let mut state = VaultState::default();
+        let start = Instant::now();
+        for second in 0..100u64 {
+            state.record_write_at(Path::new("Nota.md"), start + Duration::from_secs(second));
+        }
+        assert!(state.own_writes.len() <= 3, "{} writes kept", state.own_writes.len());
+        assert_eq!(state.own_writes.last().map(|(_, at)| *at), Some(start + Duration::from_secs(99)));
     }
 
     /// A write keeps the time it happened, not the time it is collected: an old write collected

@@ -1396,7 +1396,7 @@ impl LocalApp {
     fn note_own_write(&mut self) {
         let now = std::time::Instant::now();
         self.saved_at.extend(self.vault.take_own_writes());
-        self.saved_at.retain(|(_, at)| now.duration_since(*at) < OWN_WRITE_WINDOW);
+        self.saved_at.retain(|(_, at)| now.duration_since(*at) < crate::vault_state::OWN_WRITE_WINDOW);
     }
 
     /// Opens a document with the desktop's own handler (a PDF is not a note).
@@ -1971,9 +1971,6 @@ fn window_button(ui: &mut egui::Ui, button: craft_window::Button) {
         ui.ctx().send_viewport_cmd(command);
     }
 }
-
-/// How long a write of our own is recognised when the folder watch reports it back.
-const OWN_WRITE_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[cfg(test)]
 mod tests {
