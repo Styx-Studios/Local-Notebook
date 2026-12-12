@@ -32,6 +32,20 @@ pub enum Saved {
     /// program wrote it, the user's text went to this conflict copy beside it, and the editor now
     /// shows the note as it is on disk.
     Conflict(PathBuf),
+    /// The note had been deleted or moved away by another program while the user had unsaved text
+    /// here: that text was written back to the note's path (the note exists again), and the editor
+    /// stays on it.
+    Recreated(PathBuf),
+}
+
+/// The open note's file, as a save finds it.
+enum OnDisk {
+    /// As this window last read or wrote it.
+    Unchanged,
+    /// Another program wrote these bytes since.
+    Changed(Vec<u8>),
+    /// Deleted or moved away.
+    Gone,
 }
 
 /// Which pane the note is shown in.
@@ -271,6 +285,10 @@ impl VaultState {
     /// Re-reads the vault from disk, keeping the open note (and unsaved text) in place.
     pub fn reload(&mut self) -> io::Result<()> {
         let Some(root) = self.root.clone() else { return Ok(()) };
+        // The open note was deleted or moved away by another program while the user had unsaved
+        // text: the text goes back to the note's path before the scan, so the note is in the tree
+        // again instead of closing with the text in it.
+        self.write_back_vanished_note();
         let scanned = vault::scan(&root)?;
         self.tree = vault::sorted(&scanned, self.sort);
         self.files = vault::flatten(&self.tree);
@@ -291,9 +309,11 @@ impl VaultState {
         // The schedule is shared with the phone: read it again and reconcile it with the notes.
         self.load_and_sync_srs();
 
-        // A note that disappeared from disk (renamed elsewhere) closes; edits in flight survive
-        // until the user picks a note again.
-        if let Some(active) = &self.active
+        // A note that disappeared from disk (renamed elsewhere) closes - unless it still holds
+        // unsaved text that could not be written back: then it stays in the editor, dirty, and the
+        // next save tries again.
+        if !self.dirty
+            && let Some(active) = &self.active
             && !self.files.iter().any(|file| &file.path == active)
         {
             self.active = None;
@@ -426,8 +446,12 @@ impl VaultState {
     /// written to a conflict copy beside it (`<note> (conflict <date> <time>).md`), the editor
     /// shows the note as it now is on disk, and the status line says where the user's text went
     /// ([`Saved::Conflict`]). A note that nobody edited here is simply reloaded when it changes
-    /// (the window's folder watch does that). A note that was deleted outside is written again: there
-    /// is nothing on disk to lose.
+    /// (the window's folder watch does that).
+    ///
+    /// **A note deleted or moved away outside keeps the user's text.** When the file is gone, the
+    /// text is written back to the note's path (there is nothing on disk to lose there), the vault
+    /// is re-read so the note is in the tree again, and the status line says so
+    /// ([`Saved::Recreated`]). A file the other program moved keeps what it had.
     ///
     /// On error nothing was written and the note stays dirty, so the text is still in the editor.
     pub fn save(&mut self) -> io::Result<Saved> {
@@ -435,29 +459,75 @@ impl VaultState {
         if !self.dirty {
             return Ok(Saved::Written);
         }
-        if let Some(outside) = self.changed_on_disk(&path)? {
-            return self.save_conflict(&path, outside);
+        match self.disk_state(&path)? {
+            OnDisk::Changed(outside) => self.save_conflict(&path, outside),
+            OnDisk::Gone => {
+                self.write_open_note(&path)?;
+                self.say_written_back(&path);
+                // The note is a file again: the tree, the index and the schedule pick it up.
+                if let Err(error) = self.reload() {
+                    log::warn!("vault: cannot re-read the vault after writing a note back: {error}");
+                }
+                Ok(Saved::Recreated(path))
+            }
+            OnDisk::Unchanged => {
+                self.write_open_note(&path)?;
+                Ok(Saved::Written)
+            }
         }
-        vault::write_atomic(&path, &self.buffer)?;
+    }
+
+    /// Writes the buffer to `path` and records it as what is on disk.
+    fn write_open_note(&mut self, path: &Path) -> io::Result<()> {
+        vault::write_atomic(path, &self.buffer)?;
         self.on_disk = Some(self.buffer.clone());
-        self.last_written = Some(path.clone());
-        self.contents.insert(path.clone(), self.buffer.clone());
+        self.last_written = Some(path.to_path_buf());
+        self.contents.insert(path.to_path_buf(), self.buffer.clone());
         self.dirty = false;
         self.last_edit = None;
         self.index = vault::index::build(&self.files, &self.contents);
-        self.sync_note_srs(&path);
-        Ok(Saved::Written)
+        self.sync_note_srs(path);
+        Ok(())
     }
 
-    /// The bytes now at `path` when they are not what this window last read or wrote there; `None`
-    /// when the file is unchanged or gone. A file that cannot be read is an error: the save stops
-    /// rather than write over something it could not look at.
-    fn changed_on_disk(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
-        let Some(known) = &self.on_disk else { return Ok(None) };
+    fn say_written_back(&mut self, path: &Path) {
+        let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+        self.message =
+            Some(crate::i18n::tr("the note was deleted or moved on disk; your text was saved again as {name}").replace("{name}", &name));
+    }
+
+    /// The re-read half of the vanished-note rule in [`Self::save`]: a dirty open note whose file
+    /// is gone is written back before the vault is scanned. When that fails the note stays open
+    /// and dirty (the caller does not close it) and the status line says why.
+    fn write_back_vanished_note(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let Some(path) = self.active.clone() else { return };
+        match self.disk_state(&path) {
+            Ok(OnDisk::Gone) => match self.write_open_note(&path) {
+                Ok(()) => self.say_written_back(&path),
+                Err(error) => {
+                    self.message =
+                        Some(format!("{}: {error}", crate::i18n::tr("the note was deleted or moved on disk and could not be saved again")));
+                }
+            },
+            // Still there (changed or not): the next save decides, as always.
+            Ok(OnDisk::Unchanged | OnDisk::Changed(_)) => {}
+            Err(error) => log::warn!("vault: cannot look at {}: {error}", path.display()),
+        }
+    }
+
+    /// The note at `path` compared with what this window last read or wrote there. A file that
+    /// cannot be read is an error: the save stops rather than write over something it could not
+    /// look at.
+    fn disk_state(&self, path: &Path) -> io::Result<OnDisk> {
         match std::fs::read(path) {
-            Ok(bytes) if bytes == known.as_bytes() => Ok(None),
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Ok(bytes) => match &self.on_disk {
+                Some(known) if bytes != known.as_bytes() => Ok(OnDisk::Changed(bytes)),
+                _ => Ok(OnDisk::Unchanged),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(OnDisk::Gone),
             Err(error) => Err(error),
         }
     }
@@ -541,7 +611,7 @@ impl VaultState {
             match self.save() {
                 Ok(Saved::Written) => self.message = Some(crate::i18n::tr("saved").to_string()),
                 // `save` already said where the text went.
-                Ok(Saved::Conflict(_)) => {}
+                Ok(Saved::Conflict(_) | Saved::Recreated(_)) => {}
                 Err(error) => self.message = Some(format!("{}: {error}", crate::i18n::tr("could not save the note"))),
             }
         }
@@ -561,22 +631,43 @@ impl VaultState {
         // must follow the file it belongs to.
         self.save()?;
         let renamed = vault::rename_note(&path, new_name)?;
-
-        let mut written = 0;
-        for file in &self.files {
-            let Some(text) = self.contents.get(&file.path) else { continue };
-            let (rewritten, count) = localnotebook_md::rewrite::rewrite(text, &old_name, &stem(&renamed));
-            if count == 0 {
-                continue;
-            }
-            vault::write_atomic(&file.path, &rewritten)?;
-            self.contents.insert(file.path.clone(), rewritten);
-            written += count;
-        }
+        // The editor follows the file right away, so a link that cannot be rewritten below (an
+        // error the caller shows) does not leave it on a path that is gone.
         self.active = Some(renamed.clone());
         // The notes visited before the rename point at the file that moved, not at a note that is
         // not there any more.
         self.history.retarget(&path, &renamed);
+
+        // The links are rewritten in each note as it is on disk now, not as this window last read
+        // it: another program may have edited (or deleted) a linking note since, and that edit is
+        // not this window's to throw away. The renamed note itself is read at its new path.
+        let new_name = stem(&renamed);
+        let mut written = 0;
+        let paths: Vec<PathBuf> = self.files.iter().map(|file| if file.path == path { renamed.clone() } else { file.path.clone() }).collect();
+        for note in paths {
+            let text = match vault::read_note(&note) {
+                Ok(text) => text,
+                // Deleted outside: it stays deleted.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let (rewritten, count) = localnotebook_md::rewrite::rewrite(&text, &old_name, &new_name);
+            if count == 0 {
+                continue;
+            }
+            vault::write_atomic(&note, &rewritten)?;
+            if note == renamed {
+                // The note linked itself: the editor shows it as it now is on disk, so the next
+                // edit is not taken for another program's change.
+                self.on_disk = Some(rewritten.clone());
+                self.buffer = rewritten.clone();
+                self.revision = self.revision.wrapping_add(1);
+                self.preview_cache = None;
+                self.outline_cache = None;
+            }
+            self.contents.insert(note, rewritten);
+            written += count;
+        }
         self.reload()?;
         Ok(written)
     }
@@ -1246,6 +1337,140 @@ mod tests {
         assert!(!scratch.0.join("Nota.md").exists());
         assert!(scratch.0.join("Nova.md").exists());
         assert_eq!(state.active, Some(scratch.0.join("Nova.md")));
+    }
+
+    /// The phone (or a sync client) deleted the note while the user had unsaved text here: the
+    /// next re-read of the vault writes the text back to the note instead of closing it.
+    #[test]
+    fn a_dirty_note_deleted_outside_is_written_back_when_the_vault_is_reread() {
+        let scratch = Scratch::new("vanished", &[("Nota.md", "original"), ("Outra.md", "x")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        std::fs::remove_file(&note).expect("outside delete");
+
+        state.reload().expect("reload");
+
+        assert_eq!(std::fs::read_to_string(&note).expect("the note is back"), "meu texto");
+        assert_eq!(state.active.as_deref(), Some(note.as_path()));
+        assert_eq!(state.buffer, "meu texto");
+        assert!(!state.dirty);
+        assert!(state.files.iter().any(|file| file.path == note), "the note is back in the tree");
+        assert!(state.message.as_deref().is_some_and(|message| message.contains("Nota.md")), "{:?}", state.message);
+    }
+
+    /// Renamed outside while dirty: the user's text is written back under the old name, the file
+    /// the other program renamed keeps what it had, and nothing is lost.
+    #[test]
+    fn a_dirty_note_renamed_outside_keeps_both_versions() {
+        let scratch = Scratch::new("moved", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        std::fs::rename(&note, scratch.0.join("Movida.md")).expect("outside rename");
+
+        state.reload().expect("reload");
+
+        assert_eq!(std::fs::read_to_string(&note).expect("the note is back"), "meu texto");
+        assert_eq!(std::fs::read_to_string(scratch.0.join("Movida.md")).expect("read"), "original");
+        assert_eq!(state.active.as_deref(), Some(note.as_path()));
+        assert!(!state.dirty);
+    }
+
+    /// A save that finds the note gone writes it back and says so, instead of a plain "saved".
+    #[test]
+    fn a_save_after_an_outside_delete_writes_the_note_back_and_says_so() {
+        let scratch = Scratch::new("vanished-save", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        std::fs::remove_file(&note).expect("outside delete");
+
+        let saved = state.save().expect("save");
+
+        assert_eq!(saved, Saved::Recreated(note.clone()));
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "meu texto");
+        assert!(state.files.iter().any(|file| file.path == note), "the note is back in the tree");
+        assert!(state.message.as_deref().is_some_and(|message| message.contains("Nota.md")), "{:?}", state.message);
+    }
+
+    /// A note that cannot be written back (its name is now a folder) is not closed by a re-read:
+    /// the text stays in the editor, unsaved, and the status line says why.
+    #[test]
+    fn a_dirty_note_that_cannot_be_written_back_stays_open() {
+        let scratch = Scratch::new("vanished-stuck", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        std::fs::remove_file(&note).expect("outside delete");
+        // The folder that held the note is now a file: the note cannot be written there.
+        std::fs::remove_dir_all(&scratch.0).expect("remove the vault");
+        std::fs::write(&scratch.0, "not a folder").expect("a file where the vault was");
+
+        let _ = state.reload();
+
+        assert_eq!(state.active.as_deref(), Some(note.as_path()));
+        assert!(state.dirty);
+        assert_eq!(state.buffer, "meu texto");
+        assert!(state.message.is_some());
+        std::fs::remove_file(&scratch.0).expect("clean up");
+    }
+
+    /// Another program edited a note that links the one being renamed: the rename rewrites the
+    /// link in the note as it is on disk, so the outside edit survives.
+    #[test]
+    fn renaming_keeps_an_outside_edit_to_a_note_that_links_it() {
+        let scratch = Scratch::new("rename-outside", &[("Nota.md", "# Nota"), ("Outra.md", "veja [[Nota]]")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        std::fs::write(scratch.0.join("Outra.md"), "veja [[Nota]] e o que veio do celular").expect("outside edit");
+
+        let count = state.rename_active("Nova").expect("rename");
+
+        assert_eq!(count, 1);
+        assert_eq!(std::fs::read_to_string(scratch.0.join("Outra.md")).expect("read"), "veja [[Nova]] e o que veio do celular");
+    }
+
+    /// A note that links the renamed one and was deleted outside stays deleted.
+    #[test]
+    fn renaming_does_not_bring_back_a_note_deleted_outside() {
+        let scratch = Scratch::new("rename-deleted", &[("Nota.md", "# Nota"), ("Outra.md", "veja [[Nota]]")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        std::fs::remove_file(scratch.0.join("Outra.md")).expect("outside delete");
+
+        let count = state.rename_active("Nova").expect("rename");
+
+        assert_eq!(count, 0);
+        assert!(!scratch.0.join("Outra.md").exists());
+    }
+
+    /// A note that links itself is rewritten under its new name; the old file does not come back,
+    /// and the editor shows what is on disk (so the next edit is not taken for a conflict).
+    #[test]
+    fn renaming_a_note_that_links_itself_rewrites_it_in_place() {
+        let scratch = Scratch::new("rename-self", &[("Nota.md", "# Nota\n[[Nota#Fim]]")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+
+        let count = state.rename_active("Nova").expect("rename");
+
+        assert_eq!(count, 1);
+        assert!(!scratch.0.join("Nota.md").exists(), "the old file came back");
+        let renamed = scratch.0.join("Nova.md");
+        assert_eq!(std::fs::read_to_string(&renamed).expect("read"), "# Nota\n[[Nova#Fim]]");
+        assert_eq!(state.buffer, "# Nota\n[[Nova#Fim]]");
+        state.buffer.push_str("\nmais");
+        state.touch();
+        assert_eq!(state.save().expect("save"), Saved::Written);
     }
 
     #[test]
