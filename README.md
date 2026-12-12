@@ -54,7 +54,8 @@ a higher version code than the one before, so it installs over the copy you have
 settings. The vault is a folder of your own and is never touched by an update. Two ways to get it:
 
 - **In the app:** Settings → Updates. Off until you turn it on; then the app asks GitHub at most once a day,
-  shows the new version and downloads and installs it only when you tap Update.
+  shows the new version and downloads it only when you tap Update, then hands it to Android's own installer,
+  which asks you to confirm.
 - **[Obtainium](https://github.com/ImranR98/Obtainium):** add the app with the source URL
   `https://github.com/Styx-Studios/Local-Notebook`. No filter is needed: the APK is the only one in the
   release, and the tag `vX.Y.Z` is the app's version.

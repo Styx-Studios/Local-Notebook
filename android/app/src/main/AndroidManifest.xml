@@ -30,9 +30,16 @@
             </intent-filter>
         </activity>
 
-        <!-- Resultado da instalação da atualização (PackageInstaller). Só o PendingIntent do próprio app chega aqui. -->
-        <receiver
-            android:name=".data.update.UpdateInstallReceiver"
-            android:exported="false" />
+        <!-- Hands the downloaded update (cache/updates only) to the system installer as a content:// URI with a
+             temporary read grant. Not exported. The authority must match UpdateInstaller.AUTHORITY_SUFFIX. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
     </application>
 </manifest>

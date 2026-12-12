@@ -211,8 +211,6 @@ fun failureText(context: android.content.Context, failure: UpdateFailure, code: 
 /** Texto do aviso único de instalação (snackbar). */
 fun noticeText(context: android.content.Context, notice: UpdateViewModel.Notice): String = when (notice) {
     is UpdateViewModel.Notice.Updated -> context.getString(R.string.update_done_notice, notice.version)
-    UpdateViewModel.Notice.Aborted -> context.getString(R.string.update_cancelled_notice)
-    is UpdateViewModel.Notice.Failed -> context.getString(R.string.update_failed_notice, notice.message)
     is UpdateViewModel.Notice.Error ->
         context.getString(R.string.update_failed_notice, failureText(context, notice.failure, notice.code))
 }

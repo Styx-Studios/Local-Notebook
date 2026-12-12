@@ -80,6 +80,11 @@ lock-in. Tudo continua sendo arquivos de texto na sua pasta.
 - Só baixa APK de `https://github.com/Styx-Studios/Local-Notebook/releases/download/`,
   confere o SHA-256 publicado pelo GitHub no asset e entrega o arquivo ao instalador
   do Android, que só aceita a versão assinada com a mesma chave da instalada.
+- A entrega é um `ACTION_VIEW` com URI `content://` do `FileProvider` do app (não exportado, leitura concedida
+  só ao instalador), sem sessão própria do `PackageInstaller` nem receiver: com a sessão própria o Play Protect
+  classificava o app como `POTENTIALLY_UNWANTED` (2026-12-12). O sistema sempre pede confirmação e não devolve
+  resultado: a volta ao app encerra o "instalando", o APK fica no cache até a abertura seguinte, e o "Atualizado
+  para X" aparece na abertura em que a versão instalada é a que estava pendente.
 - Release = a mesma tag `vX.Y.Z` do desktop: a versão é uma só (`cargo xtask version set X.Y.Z` escreve o `versionName`
   daqui e sobe o `versionCode` em 1), o job `android` do `release.yml` confere a tag contra o `versionName` e anexa
   `LocalNotebook-Android-vX.Y.Z.apk` à mesma release, que continua sendo a `latest`. O atualizador compara a tag

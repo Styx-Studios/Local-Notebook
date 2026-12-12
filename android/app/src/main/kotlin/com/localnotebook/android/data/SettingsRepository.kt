@@ -102,7 +102,7 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    /** Aviso para a próxima abertura ("ok:<versão>", "fail:<mensagem>" ou "aborted"); null apaga. */
+    /** Aviso para a próxima abertura ("ok:<versão>", ver [com.localnotebook.android.data.update.PendingUpdate]); null apaga. */
     suspend fun setUpdateNotice(notice: String?) {
         context.settingsDataStore.edit { p ->
             if (notice == null) p.remove(keyUpdateNotice) else p[keyUpdateNotice] = notice
