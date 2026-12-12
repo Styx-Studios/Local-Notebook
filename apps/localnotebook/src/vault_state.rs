@@ -526,7 +526,8 @@ impl VaultState {
                 Some(known) if bytes != known.as_bytes() => Ok(OnDisk::Changed(bytes)),
                 _ => Ok(OnDisk::Unchanged),
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(OnDisk::Gone),
+            // `NotADirectory`: a folder on the way became a file (Linux; Windows says `NotFound`).
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(OnDisk::Gone),
             Err(error) => Err(error),
         }
     }
