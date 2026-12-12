@@ -95,9 +95,33 @@ pub fn is_note_path(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md")) && !is_noise(path)
 }
 
+/// Whether every changed path is the app's own write coming back: the file it wrote (`own`), or a
+/// folder that holds it and is there now (writing a note back recreates the folder it was in). A
+/// folder that is gone was moved or deleted by someone else, and is news.
+pub fn all_own_writes(changed: &[PathBuf], own: Option<&Path>) -> bool {
+    let Some(own) = own else { return false };
+    changed.iter().all(|path| path == own || (own.starts_with(path) && path.is_dir()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_a_write_back_recreated_is_an_own_write_and_a_gone_folder_is_not() {
+        let root = std::env::temp_dir().join(format!("localnotebook-watch-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Pasta")).expect("folder");
+        let own = root.join("Pasta").join("Nota.md");
+
+        assert!(all_own_writes(&[own.clone()], Some(&own)));
+        assert!(all_own_writes(&[root.join("Pasta"), own.clone()], Some(&own)), "the recreated folder is ours");
+        assert!(!all_own_writes(&[root.join("Movida")], Some(&own)), "another folder is news");
+        assert!(!all_own_writes(&[own.clone()], None));
+        std::fs::remove_dir_all(root.join("Pasta")).expect("remove");
+        assert!(!all_own_writes(&[root.join("Pasta")], Some(&own)), "a folder that went away is news");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_atomic_writes_temp_file_is_noise() {

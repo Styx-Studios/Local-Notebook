@@ -1423,7 +1423,7 @@ impl LocalApp {
         let changed = relevant.as_slice();
         let now = std::time::Instant::now();
         let own = self.saved_at.as_ref().filter(|(_, at)| now.duration_since(*at) < std::time::Duration::from_secs(3)).map(|(path, _)| path.clone());
-        if changed.iter().all(|path| Some(path) == own.as_ref()) {
+        if crate::watcher::all_own_writes(changed, own.as_deref()) {
             return;
         }
         let touches_open = changed.iter().any(|path| Some(path) == self.vault.active.as_ref());
