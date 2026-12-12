@@ -61,7 +61,8 @@ list what changed in each version.
 - **Import Anki cards** (`File → Import Anki cards (text)...`): a text export (`.txt`, `.tsv`, `.csv`) becomes `>
   [!card]` notes, 100 cards per note, with the deck's tags at the top. Media from an `.apkg` does not come in (see
   the table below).
-- **Rename** a note rewrites the `[[links]]` that pointed to it (and says how many).
+- **Rename** a note rewrites the `[[links]]` that pointed to it (and says how many), in each note as it is on disk,
+  so an edit made by another program in the meantime is kept.
 - **Review (SRS)**: flashcards written in the note itself — `> [!card]- Question` with the answer in the body, or
   `> [!card]` with `==highlights==` (one gap per highlight, cloze-style) and `> [!mnemonic]?` — scheduled by SM-2
   and reviewed in a keyboard-only panel (`Space` shows, `1`–`4` grade, `Esc` closes). Decks: whole vault, the open
@@ -98,7 +99,8 @@ list what changed in each version.
 - **Watched vault**: changes made by another program (editor, sync client) come in on their own, with a 300 ms
   debounce; the app's own writes and `srs.json` are ignored. If the open note has unsaved text it is not replaced
   and the status bar warns; the next save then **keeps both**: the note stays as the other program wrote it and your
-  text goes to `<note> (conflict <date> <time>).md` beside it.
+  text goes to `<note> (conflict <date> <time>).md` beside it. If the open note is deleted or moved away while it
+  has unsaved text, that text is written back to the note's path and the status bar says so; nothing is lost.
 - **Export HTML** (`File → Export the note as HTML…`): the open note becomes a static page, with embedded CSS and the
   palette following the system theme of whoever opens it. `[[Note]]` becomes `Note.html` (relative), callouts
   become boxes colored by type, tables get a header and alignment, and the images the note shows are copied to an
