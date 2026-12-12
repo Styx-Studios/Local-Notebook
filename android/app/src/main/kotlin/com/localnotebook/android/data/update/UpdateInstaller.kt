@@ -10,29 +10,43 @@ import java.io.File
  * Hands the downloaded APK to the system package installer: `ACTION_VIEW` on a `content://` URI of the app's own
  * (not exported) FileProvider, with a one-off read grant. The app opens no installer session of its own: the system
  * shows its confirmation screen and installs. Android only accepts the update when it is the same package signed with
- * the same certificate. The installer never reports back, so the file stays in the cache until a later start clears it
- * (see [clearDownloads]), and success is noticed by the new version at launch ([PendingUpdate]).
+ * the same certificate. The installer never reports back: the file stays in the cache until a later launch finds it
+ * stale ([PendingUpdate.isStaleDownload]), and success is noticed by the new version at launch ([PendingUpdate]).
  */
 object UpdateInstaller {
 
     const val APK_MIME = "application/vnd.android.package-archive"
 
     /** Must match the provider's `android:authorities` in the manifest (`${applicationId}.updates`). */
-    fun authority(context: Context): String = context.packageName + AUTHORITY_SUFFIX
-
     const val AUTHORITY_SUFFIX = ".updates"
 
-    /** Updater downloads (in the cache: the system may clear it, and the app clears it at the next start). */
-    fun updatesDir(context: Context): File = File(context.cacheDir, "updates")
+    /** Folder of the downloads inside the cache; must match the `cache-path` in `res/xml/update_paths.xml`. */
+    const val UPDATES_DIR = "updates"
 
+    fun authority(context: Context): String = context.packageName + AUTHORITY_SUFFIX
+
+    /** Updater downloads (in the cache: the system may clear it, and a later launch clears what is stale). */
+    fun updatesDir(context: Context): File = File(context.cacheDir, UPDATES_DIR)
+
+    /** Deletes every download (before a new one). */
     fun clearDownloads(context: Context) {
         updatesDir(context).listFiles()?.forEach { it.delete() }
+    }
+
+    /** Deletes the downloads the system installer can no longer be reading (see [PendingUpdate.isStaleDownload]). */
+    fun clearStaleDownloads(context: Context, now: Long) {
+        updatesDir(context).listFiles()
+            ?.filter { PendingUpdate.isStaleDownload(it.lastModified(), now) }
+            ?.forEach { it.delete() }
     }
 
     /** Is "install unknown apps" allowed for Local Notebook? Without it the system installer refuses the APK. */
     fun canInstall(context: Context): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    /** Opens the system installer on [apk]. Throws [UpdateException] (INSTALL) when that is not possible. */
+    /**
+     * Opens the system installer on [apk]. Call it only with the app in front (Android 10+ ignores background
+     * starts without an error). Throws [UpdateException] (INSTALL) when the installer cannot be opened.
+     */
     fun install(context: Context, apk: File) {
         val uri = try {
             FileProvider.getUriForFile(context, authority(context), apk)

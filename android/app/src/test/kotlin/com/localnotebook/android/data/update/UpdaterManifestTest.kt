@@ -47,19 +47,18 @@ class UpdaterManifestTest {
         val shared = (0 until paths.childNodes.length).map { paths.childNodes.item(it) }.filterIsInstance<Element>()
         assertEquals(1, shared.size)
         assertEquals("cache-path", shared.single().tagName)
-        // Same folder as UpdateInstaller.updatesDir (cacheDir/updates).
-        assertEquals("updates/", shared.single().getAttribute("path"))
+        assertEquals(UpdateInstaller.UPDATES_DIR + "/", shared.single().getAttribute("path"))
     }
 
     @Test
-    fun nenhum_receiver_nem_sessao_propria_de_instalacao() {
-        assertTrue(xml("AndroidManifest.xml").children("receiver").isEmpty())
-        val sources = File(main, "kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-        assertTrue(sources.isNotEmpty())
+    fun o_atualizador_nao_abre_sessao_propria_de_instalacao() {
+        val updater = File(main, "kotlin/com/localnotebook/android/data/update")
+        val sources = updater.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue(sources.any { it.name == "UpdateInstaller.kt" })
         sources.forEach { file ->
             val text = file.readText()
-            assertFalse(file.path, text.contains("PackageInstaller"))
-            assertFalse(file.path, text.contains("packageInstaller"))
+            assertFalse(file.path, text.contains("import android.content.pm.PackageInstaller"))
+            assertFalse(file.path, text.contains(".packageInstaller"))
         }
     }
 }

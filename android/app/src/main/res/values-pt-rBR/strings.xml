@@ -312,6 +312,7 @@
     <string name="update_error_digest">o download não confere com o checksum publicado no GitHub e foi descartado</string>
     <string name="update_error_storage">não foi possível salvar o download</string>
     <string name="update_error_install">não foi possível abrir o instalador do Android</string>
+    <string name="update_error_settings">não foi possível abrir a tela de configurações</string>
     <string name="update_banner">O Local Notebook %1$s está disponível</string>
     <string name="update_action">Atualizar</string>
     <string name="update_action_version">Atualizar para %1$s</string>

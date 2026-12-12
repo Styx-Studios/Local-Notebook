@@ -206,6 +206,7 @@ fun failureText(context: android.content.Context, failure: UpdateFailure, code: 
     UpdateFailure.DIGEST -> context.getString(R.string.update_error_digest)
     UpdateFailure.STORAGE -> context.getString(R.string.update_error_storage)
     UpdateFailure.INSTALL -> context.getString(R.string.update_error_install)
+    UpdateFailure.SETTINGS -> context.getString(R.string.update_error_settings)
 }
 
 /** Texto do aviso único de instalação (snackbar). */

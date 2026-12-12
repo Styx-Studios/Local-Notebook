@@ -19,6 +19,7 @@ import com.localnotebook.android.data.update.UpdateException
 import com.localnotebook.android.data.update.UpdateFailure
 import com.localnotebook.android.data.update.UpdateInstaller
 import com.localnotebook.android.data.update.UpdateNet
+import com.localnotebook.android.data.update.VerifiedApk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,11 +49,11 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     sealed interface Progress {
         data class Downloading(val version: String, val read: Long, val total: Long) : Progress
 
-        /** O APK foi entregue ao instalador do sistema; termina quando o usuário volta ao app ([onResume]). */
+        /** The APK is verified and goes (or went) to the system installer; ends when the user is back ([onResume]). */
         data class Installing(val version: String) : Progress
     }
 
-    /** Aviso único (snackbar): a atualização entrou (na abertura seguinte) ou falhou antes de chegar ao sistema. */
+    /** One-off notice (snackbar): the update went in (seen at the next launch), or it failed before the system installer. */
     sealed interface Notice {
         data class Updated(val version: String) : Notice
         data class Error(val failure: UpdateFailure, val code: Int) : Notice
@@ -83,7 +84,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     /** O usuário foi liberar a permissão de instalar; ao voltar com ela, a atualização segue sozinha. */
     private var resumeAfterPermission = false
 
-    /** O instalador do sistema não responde ao app: a volta ao app encerra o "instalando". */
+    /** The system installer never reports back; this tracks foreground, the verified APK and the open installer. */
     private val handoff = InstallHandoff()
 
     init {
@@ -91,21 +92,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             settings.updatePrefs.collect { prefs -> applyPrefs(prefs) }
         }
         viewModelScope.launch {
-            val prefs = settings.updatePrefs.first()
-            when (val launch = PendingUpdate.onLaunch(prefs.pendingVersion, BuildConfig.VERSION_NAME)) {
-                PendingUpdate.Launch.Idle -> Unit
-                is PendingUpdate.Launch.Updated -> {
-                    settings.setUpdatePending(null)
-                    settings.setUpdateNotice(PendingUpdate.updatedNotice(launch.version))
-                }
-                PendingUpdate.Launch.Dropped -> settings.setUpdatePending(null)
-            }
-            // Aviso deixado pelas versões com sessão própria de instalação ("fail:", "aborted"): nada mais o produz.
-            if (prefs.installNotice != null && PendingUpdate.updatedVersion(prefs.installNotice) == null) {
-                settings.setUpdateNotice(null)
-            }
-            // O APK baixado numa execução anterior já foi lido pelo instalador (ou abandonado).
-            withContext(Dispatchers.IO) { UpdateInstaller.clearDownloads(getApplication()) }
+            val now = System.currentTimeMillis()
+            settings.settleUpdateAtLaunch(BuildConfig.VERSION_NAME, now)
+            // Recent downloads stay: the activity may be recreated while the system installer still reads one.
+            withContext(Dispatchers.IO) { UpdateInstaller.clearStaleDownloads(getApplication(), now) }
         }
     }
 
@@ -145,16 +135,24 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Ao abrir ou voltar ao app: verifica se a automática está ligada e já passaram 24 h. */
     fun onResume() {
-        // De volta do instalador do sistema: se a atualização tivesse entrado, o app teria sido reiniciado nela.
-        // Cancelada, recusada ou ainda em curso no sistema: o cartão volta a oferecer a atualização.
-        if (handoff.returned()) {
-            _state.update { s -> if (s.progress is Progress.Installing) s.copy(progress = null) else s }
+        when (val resume = handoff.resumed()) {
+            InstallHandoff.Resume.Idle -> Unit
+            // Back from the system installer. Had the update gone in, the system would have stopped the app (the next
+            // launch is already the new version); cancelled, refused or still installing: the card offers it again.
+            InstallHandoff.Resume.EndInstalling ->
+                _state.update { s -> if (s.progress is Progress.Installing) s.copy(progress = null) else s }
+            // The download ended while the app was in the background: open the installer now that it is in front.
+            is InstallHandoff.Resume.Deliver -> viewModelScope.launch { handOver(resume.apk) }
         }
         if (resumeAfterPermission) {
             resumeAfterPermission = false
             if (UpdateInstaller.canInstall(getApplication())) startUpdate()
         }
         viewModelScope.launch { maybeAutoCheck() }
+    }
+
+    fun onPause() {
+        handoff.paused()
     }
 
     private suspend fun maybeAutoCheck() {
@@ -201,28 +199,44 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
         _state.update { it.copy(progress = Progress.Downloading(release.version, 0, release.apkSize), notice = null) }
         viewModelScope.launch {
-            val dir = UpdateInstaller.updatesDir(app)
-            val apk = File(dir, "local-notebook-${release.version}.apk")
-            try {
-                withContext(Dispatchers.IO) {
+            val file = File(UpdateInstaller.updatesDir(app), "local-notebook-${release.version}.apk")
+            val apk = try {
+                // Already verified in this run (e.g. the installer was cancelled): no second download.
+                handoff.reusable(release.version) ?: withContext(Dispatchers.IO) {
                     UpdateInstaller.clearDownloads(app)
-                    UpdateNet.downloadApk(release, apk) { read, total ->
+                    UpdateNet.downloadApk(release, file) { read, total ->
                         _state.update { it.copy(progress = Progress.Downloading(release.version, read, total)) }
                     }
-                }
-                _state.update { it.copy(progress = Progress.Installing(release.version)) }
-                settings.setUpdateNotice(null)
-                settings.setUpdatePending(release.version)
-                // Na thread principal: abrir a tela do sistema e marcar a entrega acontecem antes de qualquer
-                // onResume. O APK fica no cache: o instalador o lê depois que isto retorna.
-                UpdateInstaller.install(app, apk)
-                handoff.opened()
+                    VerifiedApk(release.version, file)
+                }.also { handoff.verified(it) }
             } catch (e: UpdateException) {
-                settings.setUpdatePending(null)
-                _state.update { it.copy(progress = null, notice = Notice.Error(e.failure, e.code)) }
-                withContext(Dispatchers.IO) { apk.delete() }
+                failed(e, file)
+                return@launch
             }
+            _state.update { it.copy(progress = Progress.Installing(release.version)) }
+            settings.setUpdateNotice(null)
+            settings.setUpdatePending(release.version)
+            // Back on the main thread: the foreground check and the installer start happen with no onPause between.
+            // In the background, the next onResume hands it over.
+            if (handoff.deliverNow(apk)) handOver(apk)
         }
+    }
+
+    /** Opens the system installer on [apk]; the app is in front. The APK stays in the cache for the installer. */
+    private suspend fun handOver(apk: VerifiedApk) {
+        try {
+            UpdateInstaller.install(getApplication<Application>(), apk.file)
+            handoff.opened()
+        } catch (e: UpdateException) {
+            failed(e, apk.file)
+        }
+    }
+
+    private suspend fun failed(e: UpdateException, file: File) {
+        handoff.forget()
+        settings.setUpdatePending(null)
+        _state.update { it.copy(progress = null, notice = Notice.Error(e.failure, e.code)) }
+        withContext(Dispatchers.IO) { file.delete() }
     }
 
     /** Abre "instalar apps desconhecidos" do Local Notebook; ao voltar com a permissão, a atualização continua. */
@@ -234,7 +248,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             context.startActivity(intent)
         } catch (_: RuntimeException) {
             resumeAfterPermission = false
-            _state.update { it.copy(notice = Notice.Error(UpdateFailure.INSTALL, 0)) }
+            _state.update { it.copy(notice = Notice.Error(UpdateFailure.SETTINGS, 0)) }
         }
     }
 

@@ -137,4 +137,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         updates.onResume()
     }
+
+    override fun onPause() {
+        updates.onPause()
+        super.onPause()
+    }
 }

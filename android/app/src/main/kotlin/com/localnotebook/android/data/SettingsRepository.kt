@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.localnotebook.android.data.update.PendingUpdate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -60,6 +61,7 @@ class SettingsRepository(private val context: Context) {
     private val keyUpdateAvailable = stringPreferencesKey("update_available")
     private val keyUpdateDismissed = stringPreferencesKey("update_dismissed")
     private val keyUpdatePending   = stringPreferencesKey("update_pending")
+    private val keyUpdatePendingAt = longPreferencesKey("update_pending_at")
     private val keyUpdateNotice    = stringPreferencesKey("update_notice")
 
     val updatePrefs: Flow<UpdatePrefs> = context.settingsDataStore.data
@@ -98,7 +100,38 @@ class SettingsRepository(private val context: Context) {
     /** Versão entregue ao instalador do sistema (ao abrir já nela, o app avisa que atualizou). */
     suspend fun setUpdatePending(version: String?) {
         context.settingsDataStore.edit { p ->
-            if (version == null) p.remove(keyUpdatePending) else p[keyUpdatePending] = version
+            if (version == null) {
+                p.remove(keyUpdatePending)
+                p.remove(keyUpdatePendingAt)
+            } else {
+                p[keyUpdatePending] = version
+                p[keyUpdatePendingAt] = System.currentTimeMillis()
+            }
+        }
+    }
+
+    /**
+     * Settles, at launch, what earlier runs left ([PendingUpdate.onLaunch]). Decided and written in one transaction,
+     * so nothing written meanwhile (e.g. a fresh "updated" notice) is lost.
+     */
+    suspend fun settleUpdateAtLaunch(installed: String, now: Long) {
+        context.settingsDataStore.edit { p ->
+            val plan = PendingUpdate.onLaunch(
+                pending = p[keyUpdatePending],
+                pendingAt = p[keyUpdatePendingAt] ?: 0L,
+                notice = p[keyUpdateNotice],
+                installed = installed,
+                now = now,
+            )
+            if (plan.clearPending) {
+                p.remove(keyUpdatePending)
+                p.remove(keyUpdatePendingAt)
+            }
+            when (val notice = plan.notice) {
+                PendingUpdate.NoticeEdit.Keep -> Unit
+                PendingUpdate.NoticeEdit.Clear -> p.remove(keyUpdateNotice)
+                is PendingUpdate.NoticeEdit.Set -> p[keyUpdateNotice] = notice.value
+            }
         }
     }
 

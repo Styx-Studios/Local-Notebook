@@ -9,7 +9,7 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 /** Por que a verificação ou a atualização não deu certo (a UI traduz cada um). */
-enum class UpdateFailure { NETWORK, HTTP, PARSE, TOO_LARGE, DIGEST, STORAGE, INSTALL }
+enum class UpdateFailure { NETWORK, HTTP, PARSE, TOO_LARGE, DIGEST, STORAGE, INSTALL, SETTINGS }
 
 class UpdateException(val failure: UpdateFailure, val code: Int = 0, cause: Throwable? = null) :
     IOException("update: $failure ${if (code != 0) code else ""}".trim(), cause)
