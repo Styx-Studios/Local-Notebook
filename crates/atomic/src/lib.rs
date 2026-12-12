@@ -96,8 +96,11 @@ fn write_new_with(path: &Path, bytes: &[u8], steps: &Steps) -> io::Result<()> {
         Err(error) if no_hard_links(&error) => {
             // The rename below would replace a file that appeared meanwhile: look first. There is a
             // window between the look and the rename; on such a filesystem there is no closer one.
-            if path.symlink_metadata().is_ok() {
-                return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{shown} already exists")));
+            match path.symlink_metadata() {
+                Ok(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{shown} already exists"))),
+                // Only a name that is certainly free is taken; anything else is not looked past.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(unchanged(error, "cannot tell whether it exists")),
             }
             staged.commit(path, steps).map_err(|error| unchanged(error, "cannot create it"))?;
         }
@@ -112,9 +115,15 @@ fn no_hard_links(error: &io::Error) -> bool {
     if error.kind() == io::ErrorKind::Unsupported {
         return true;
     }
-    // Windows: invalid function (1), not supported (50). Unix: EPERM (1, what Linux's FAT says),
-    // ENOSYS (38), EOPNOTSUPP (95).
-    let codes: &[i32] = if cfg!(windows) { &[1, 50] } else { &[1, 38, 95] };
+    // Windows: invalid function (1), not supported (50). Linux: EPERM (1, what its FAT says),
+    // ENOSYS (38), EOPNOTSUPP (95). Other systems number these differently: only `Unsupported`.
+    let codes: &[i32] = if cfg!(windows) {
+        &[1, 50]
+    } else if cfg!(target_os = "linux") {
+        &[1, 38, 95]
+    } else {
+        &[]
+    };
     error.raw_os_error().is_some_and(|code| codes.contains(&code))
 }
 
