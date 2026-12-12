@@ -209,7 +209,7 @@ jobs:
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
       # Reconstrói a keystore e o keystore.properties a partir de 2 Secrets:
-      #   KEYSTORE_B64            = base64 do openobsidian-release.jks
+      #   KEYSTORE_B64            = base64 do localnotebook-release.jks
       #   KEYSTORE_PROPERTIES_B64 = base64 do keystore.properties (senhas já corretas)
       # A linha storeFile é forçada para o nome do .jks recriado aqui (evita path absoluto de
       # Windows que não existe no runner Linux). A chave precisa ser a MESMA das releases
@@ -223,9 +223,9 @@ jobs:
             echo "::error::Faltam os Secrets KEYSTORE_B64 e/ou KEYSTORE_PROPERTIES_B64. Cadastre em Settings → Secrets and variables → Actions e rode de novo."
             exit 1
           fi
-          echo "$KEYSTORE_B64" | base64 -d > openobsidian-release.jks
+          echo "$KEYSTORE_B64" | base64 -d > localnotebook-release.jks
           echo "$KEYSTORE_PROPERTIES_B64" | base64 -d | grep -v '^storeFile=' > keystore.properties
-          echo "storeFile=openobsidian-release.jks" >> keystore.properties
+          echo "storeFile=localnotebook-release.jks" >> keystore.properties
 
       # O atualizador do app compara a tag da release com a versão instalada: tag e versionName
       # têm que ser a mesma (`cargo xtask version set X.Y.Z` escreve os dois).

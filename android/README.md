@@ -173,7 +173,7 @@ lock-in. Tudo continua sendo arquivos de texto na sua pasta.
 ## 📁 Estrutura do código
 
 ```
-app/src/main/kotlin/com/openobsidian/android/
+app/src/main/kotlin/com/localnotebook/android/
 ├── MainActivity.kt            # Entry point, tema, navegação de topo
 ├── LocalNotebookApp.kt         # Application; instancia os repositórios
 ├── data/
@@ -233,14 +233,14 @@ repositório (esse arquivo e a `.jks` são **git-ignored** — nunca commite).
 
 1. Crie uma keystore (uma vez):
    ```bash
-   keytool -genkeypair -v -keystore openobsidian-release.jks \
-     -alias openobsidian -keyalg RSA -keysize 2048 -validity 10000
+   keytool -genkeypair -v -keystore localnotebook-release.jks \
+     -alias localnotebook -keyalg RSA -keysize 2048 -validity 10000
    ```
 2. Crie `keystore.properties` na raiz:
    ```properties
-   storeFile=openobsidian-release.jks
+   storeFile=localnotebook-release.jks
    storePassword=SUA_SENHA
-   keyAlias=openobsidian
+   keyAlias=localnotebook
    keyPassword=SUA_SENHA
    ```
 3. Gere o release (já sai assinado):

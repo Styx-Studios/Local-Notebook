@@ -16,11 +16,11 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.openobsidian.android"
+    namespace = "com.localnotebook.android"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.openobsidian.android"
+        applicationId = "com.localnotebook.android"
         minSdk = 28
         targetSdk = 34
         versionCode = 44
