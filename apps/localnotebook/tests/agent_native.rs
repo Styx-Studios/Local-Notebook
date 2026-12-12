@@ -87,6 +87,32 @@ fn a_script_writes_a_note_and_searches_it() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// `file.rename` says how many links changed, which linking notes it could not read (left as
+/// they were) and what the save before the move did (`null`: it wrote the note itself).
+#[test]
+fn a_rename_reports_the_links_the_notes_it_skipped_and_the_save() {
+    let dir = vault("rename");
+    let unreadable = dir.join("Ruim.md");
+    std::fs::write(&unreadable, b"\xff\xfe [[Pasta/Beta]]").expect("a note that is not UTF-8");
+    let script = dir.join("job.json");
+    let steps = json!([
+        {"id": "file.rename", "params": {"path": "Pasta/Beta", "name": "Gama"}},
+    ]);
+    std::fs::write(&script, steps.to_string()).expect("the script");
+    let output =
+        binary().args(["run", "--in", dir.to_string_lossy().as_ref(), "--script", script.to_string_lossy().as_ref()]).output().expect("the app runs");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let result = &lines[1]["result"];
+    assert_eq!(result["renamed"], true, "{result}");
+    assert_eq!(result["links"], 1, "{result}");
+    assert_eq!(result["skipped"], 1, "{result}");
+    assert!(result.get("saved").is_some_and(Value::is_null), "{result}");
+    assert_eq!(std::fs::read(&unreadable).expect("read"), b"\xff\xfe [[Pasta/Beta]]");
+    assert!(dir.join("Pasta/Gama.md").exists());
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// `mcp --connect PORT`: the MCP server bridged to the app behind a loopback control channel.
 #[test]
 fn connect_bridges_the_mcp_server_to_a_running_app() {

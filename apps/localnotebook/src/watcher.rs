@@ -95,12 +95,11 @@ pub fn is_note_path(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md")) && !is_noise(path)
 }
 
-/// Whether every changed path is the app's own write coming back: the file it wrote (`own`), or a
-/// folder that holds it and is there now (writing a note back recreates the folder it was in). A
-/// folder that is gone was moved or deleted by someone else, and is news.
-pub fn all_own_writes(changed: &[PathBuf], own: Option<&Path>) -> bool {
-    let Some(own) = own else { return false };
-    changed.iter().all(|path| path == own || (own.starts_with(path) && path.is_dir()))
+/// Whether every changed path is the app's own write coming back: a file it wrote or moved away
+/// (`own`), or a folder that holds one of them and is there now (writing a note back recreates the
+/// folder it was in). A folder that is gone was moved or deleted by someone else, and is news.
+pub fn all_own_writes(changed: &[PathBuf], own: &[PathBuf]) -> bool {
+    !own.is_empty() && changed.iter().all(|path| own.iter().any(|written| path == written || (written.starts_with(path) && path.is_dir())))
 }
 
 #[cfg(test)]
@@ -114,12 +113,17 @@ mod tests {
         std::fs::create_dir_all(root.join("Pasta")).expect("folder");
         let own = root.join("Pasta").join("Nota.md");
 
-        assert!(all_own_writes(std::slice::from_ref(&own), Some(&own)));
-        assert!(all_own_writes(&[root.join("Pasta"), own.clone()], Some(&own)), "the recreated folder is ours");
-        assert!(!all_own_writes(&[root.join("Movida")], Some(&own)), "another folder is news");
-        assert!(!all_own_writes(std::slice::from_ref(&own), None));
+        let mine = std::slice::from_ref(&own);
+        assert!(all_own_writes(mine, mine));
+        assert!(all_own_writes(&[root.join("Pasta"), own.clone()], mine), "the recreated folder is ours");
+        assert!(!all_own_writes(&[root.join("Movida")], mine), "another folder is news");
+        assert!(!all_own_writes(mine, &[]));
+        // A rename: the old path, the new one and a rewritten note all come back as ours.
+        let moved = [root.join("Velha.md"), root.join("Nova.md"), root.join("Outra.md")];
+        assert!(all_own_writes(&moved, &moved));
+        assert!(!all_own_writes(&[root.join("Velha.md"), root.join("Terceira.md")], &moved), "a note the rename did not touch is news");
         std::fs::remove_dir_all(root.join("Pasta")).expect("remove");
-        assert!(!all_own_writes(&[root.join("Pasta")], Some(&own)), "a folder that went away is news");
+        assert!(!all_own_writes(&[root.join("Pasta")], mine), "a folder that went away is news");
         let _ = std::fs::remove_dir_all(&root);
     }
 

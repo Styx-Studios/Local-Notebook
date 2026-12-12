@@ -51,6 +51,8 @@ enum OnDisk {
 /// What a rename did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renamed {
+    /// Where the note is now; `None` when it was not renamed (the save before the move closed it).
+    pub to: Option<PathBuf>,
     /// How many `[[links]]` were rewritten.
     pub links: usize,
     /// Linking notes that could not be read and were left as they were.
@@ -117,9 +119,11 @@ pub struct VaultState {
     /// The open note's text as it was last read from or written to disk: what a save compares the
     /// file with, to notice that another program changed it in the meantime.
     on_disk: Option<String>,
-    /// The file the last save wrote (the note, or its conflict copy), so the window can tell its
-    /// own write from a change made elsewhere when the folder watch reports it.
-    pub last_written: Option<PathBuf>,
+    /// Every path this window wrote, created or moved away, with when: the window drains it
+    /// ([`Self::take_own_writes`]) to tell its own writes from a change made elsewhere when the
+    /// folder watch reports them. The time is the write's, so a path drained late never passes
+    /// for a fresh write.
+    own_writes: Vec<(PathBuf, Instant)>,
     /// The sidebar's filter box.
     pub filter: String,
     pub sort: vault::Sort,
@@ -197,7 +201,7 @@ impl Default for VaultState {
             buffer: String::new(),
             dirty: false,
             on_disk: None,
-            last_written: None,
+            own_writes: Vec::new(),
             filter: String::new(),
             sort: vault::Sort::default(),
             view: ViewMode::default(),
@@ -501,12 +505,22 @@ impl VaultState {
     /// Records the buffer as what is now on disk at `path`.
     fn mark_written(&mut self, path: &Path) {
         self.on_disk = Some(self.buffer.clone());
-        self.last_written = Some(path.to_path_buf());
+        self.record_write(path);
         self.contents.insert(path.to_path_buf(), self.buffer.clone());
         self.dirty = false;
         self.last_edit = None;
         self.index = vault::index::build(&self.files, &self.contents);
         self.sync_note_srs(path);
+    }
+
+    /// Notes `path` as written (or moved away) by this window, now.
+    fn record_write(&mut self, path: &Path) {
+        self.own_writes.push((path.to_path_buf(), Instant::now()));
+    }
+
+    /// The paths this window wrote since the last call, each with when it was written.
+    pub fn take_own_writes(&mut self) -> Vec<(PathBuf, Instant)> {
+        std::mem::take(&mut self.own_writes)
     }
 
     /// Writes the open note's text back to `path`, where its file was deleted or moved away.
@@ -582,9 +596,14 @@ impl VaultState {
 
     /// The conflict half of [`Self::save`]: the user's text to a copy, the note as it is on disk.
     fn save_conflict(&mut self, path: &Path, outside: Vec<u8>) -> io::Result<Saved> {
-        let copy = conflict_path(path, chrono::Local::now());
-        vault::write_atomic(&copy, &self.buffer)?;
-        self.last_written = Some(copy.clone());
+        // The other program wrote exactly the user's text (a sync client echoing it back): there is
+        // nothing to keep apart.
+        if outside == self.buffer.as_bytes() {
+            self.mark_written(path);
+            return Ok(Saved::Written);
+        }
+        let copy = self.write_conflict_copy(path)?;
+        self.record_write(&copy);
         self.dirty = false;
         self.last_edit = None;
         self.revision = self.revision.wrapping_add(1);
@@ -611,6 +630,22 @@ impl VaultState {
         let name = copy.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
         self.message = Some(crate::i18n::tr("the note changed on disk; your text was saved as {name}").replace("{name}", &name));
         Ok(Saved::Conflict(copy))
+    }
+
+    /// Writes the buffer to a new conflict copy of `path`, never over an existing file: a name that
+    /// is taken (even one that appeared a moment ago) moves on to the next number.
+    fn write_conflict_copy(&self, path: &Path) -> io::Result<PathBuf> {
+        let now = chrono::Local::now();
+        let mut last = io::Error::new(io::ErrorKind::AlreadyExists, "no free conflict copy name");
+        for number in 1..=CONFLICT_NAMES {
+            let copy = conflict_path(path, now, number);
+            match vault::write_new(&copy, &self.buffer) {
+                Ok(()) => return Ok(copy),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last = error,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last)
     }
 
     /// Reconciles one note's cards with the schedule after it was written: a new card starts due
@@ -686,11 +721,19 @@ impl VaultState {
         // The note's own unsaved text goes to disk first: a rename moves the file, and the buffer
         // must follow the file it belongs to.
         let saved = self.save()?;
-        // A conflict copy or a note that cannot be shown may have changed what is open.
+        // A conflict whose note cannot be shown (bytes that are not text) closed it: nothing is
+        // renamed, and the caller still learns where the user's text went.
         let Some(path) = self.active.clone() else {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "no note is open"));
+            return Ok(Renamed { to: None, links: 0, skipped: 0, saved });
         };
         let renamed = vault::rename_note(&path, new_name)?;
+        self.record_write(&path);
+        self.record_write(&renamed);
+        // The text written back went with the move: report where it is now.
+        let saved = match saved {
+            Saved::Recreated(written) if written == path => Saved::Recreated(renamed.clone()),
+            other => other,
+        };
         // The editor follows the file right away, so a link that cannot be rewritten below (an
         // error the caller shows) does not leave it on a path that is gone.
         self.active = Some(renamed.clone());
@@ -699,10 +742,13 @@ impl VaultState {
         self.history.retarget(&path, &renamed);
 
         let outcome = self.rewrite_links(&path, &renamed, &old_name);
-        let reread = self.reload();
+        // The rename and the links are on disk either way; a tree that cannot be re-read now is
+        // re-read on the next change, so that alone is not a failed rename.
+        if let Err(error) = self.reload() {
+            log::warn!("vault: cannot re-read the vault after a rename: {error}");
+        }
         let (links, skipped) = outcome?;
-        reread?;
-        Ok(Renamed { links, skipped, saved })
+        Ok(Renamed { to: Some(renamed), links, skipped, saved })
     }
 
     /// The link half of [`Self::rename_active`]: `[[old_name]]` becomes the renamed note's name in
@@ -731,6 +777,7 @@ impl VaultState {
                 continue;
             }
             vault::write_atomic(&note, &rewritten)?;
+            self.record_write(&note);
             if note == renamed {
                 // The note linked itself: the editor shows it as it now is on disk, so the next
                 // edit is not taken for another program's change.
@@ -885,6 +932,7 @@ impl VaultState {
         let folder =
             folder.map(Path::to_path_buf).or_else(|| self.active.as_ref().and_then(|path| path.parent().map(Path::to_path_buf))).unwrap_or(root);
         let path = vault::create_note(&folder, name)?;
+        self.record_write(&path);
         vault::write_atomic(&path, content)?;
         self.reload()?;
         self.open_note(&path);
@@ -1193,21 +1241,16 @@ fn count_notes(node: &vault::Node) -> usize {
 
 /// Where the user's text goes when the note changed on disk: `<note> (conflict <date> <time>).<ext>`
 /// beside it, with a number when that name is taken. The time has no `:` (Windows refuses it).
-fn conflict_path(note: &Path, now: chrono::DateTime<chrono::Local>) -> PathBuf {
+fn conflict_path(note: &Path, now: chrono::DateTime<chrono::Local>, number: u32) -> PathBuf {
     let stem = note.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
     let extension = note.extension().map(|ext| ext.to_string_lossy().to_string()).unwrap_or_else(|| "md".to_string());
     let stamp = now.format("%Y-%m-%d %H-%M-%S");
-    let mut number = 1u32;
-    loop {
-        let name =
-            if number == 1 { format!("{stem} (conflict {stamp}).{extension}") } else { format!("{stem} (conflict {stamp} {number}).{extension}") };
-        let candidate = note.with_file_name(name);
-        if !candidate.exists() || number >= 1000 {
-            return candidate;
-        }
-        number += 1;
-    }
+    let name = if number == 1 { format!("{stem} (conflict {stamp}).{extension}") } else { format!("{stem} (conflict {stamp} {number}).{extension}") };
+    note.with_file_name(name)
 }
+
+/// How many numbered names a conflict copy tries before giving up.
+const CONFLICT_NAMES: u32 = 1000;
 
 #[cfg(test)]
 mod tests {
@@ -1572,8 +1615,107 @@ mod tests {
 
         let renamed = state.rename_active("Nova").expect("rename");
 
-        assert_eq!(renamed.saved, Saved::Recreated(note));
+        // The text written back went with the move: the caller hears where it is now.
+        assert_eq!(renamed.saved, Saved::Recreated(scratch.0.join("Nova.md")));
+        assert_eq!(renamed.to, Some(scratch.0.join("Nova.md")));
         assert_eq!(std::fs::read_to_string(scratch.0.join("Nova.md")).expect("read"), "meu texto");
+        assert!(!note.exists());
+    }
+
+    /// The save before the rename met bytes that are not text: the note closed and its text went
+    /// to a conflict copy. Nothing is renamed, and the caller still learns where the text went.
+    #[test]
+    fn renaming_after_a_conflict_that_closed_the_note_says_where_the_text_went() {
+        let scratch = Scratch::new("rename-closed", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        std::fs::write(&note, b"\xff\xfe binario").expect("outside write");
+
+        let renamed = state.rename_active("Nova").expect("a result, not an error");
+
+        assert_eq!(renamed.to, None);
+        let Saved::Conflict(copy) = &renamed.saved else { panic!("{:?}", renamed.saved) };
+        assert_eq!(std::fs::read_to_string(copy).expect("read"), "meu texto");
+        assert!(note.exists() && !scratch.0.join("Nova.md").exists());
+    }
+
+    /// Everything a rename moved or wrote is reported as this window's own write, so the folder
+    /// watch does not take it for news from outside.
+    #[test]
+    fn a_rename_reports_every_path_it_touched_as_its_own() {
+        let scratch = Scratch::new("rename-own", &[("Nota.md", "# Nota"), ("Outra.md", "veja [[Nota]]"), ("Terceira.md", "nada")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        let _ = state.take_own_writes();
+
+        state.rename_active("Nova").expect("rename");
+
+        let own: Vec<PathBuf> = state.take_own_writes().into_iter().map(|(path, _)| path).collect();
+        for path in ["Nota.md", "Nova.md", "Outra.md"] {
+            assert!(own.contains(&scratch.0.join(path)), "{path} missing from {own:?}");
+        }
+        assert!(!own.contains(&scratch.0.join("Terceira.md")));
+    }
+
+    /// A write keeps the time it happened, not the time it is collected: an old write collected
+    /// late does not pass for a fresh one.
+    #[test]
+    fn an_own_write_keeps_the_time_it_was_written() {
+        let scratch = Scratch::new("own-time", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        state.save().expect("save");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        let own = state.take_own_writes();
+
+        assert_eq!(own.len(), 1);
+        assert!(own[0].1.elapsed() >= std::time::Duration::from_millis(50));
+    }
+
+    /// The other program wrote exactly the user's text (a sync client echoing it): no conflict copy.
+    #[test]
+    fn an_outside_write_of_the_same_text_is_not_a_conflict() {
+        let scratch = Scratch::new("same-bytes", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        std::fs::write(&note, "meu texto").expect("outside write");
+
+        assert_eq!(state.save().expect("save"), Saved::Written);
+        assert!(!state.dirty);
+        assert_eq!(std::fs::read_dir(&scratch.0).expect("list").count(), 1, "a conflict copy was written");
+    }
+
+    /// A conflict copy never replaces a file: a name that is taken moves on to the next number.
+    #[test]
+    fn a_conflict_copy_never_replaces_a_file_with_its_name() {
+        let scratch = Scratch::new("conflict-taken", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        let note = scratch.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "meu texto".to_string();
+        // The first name of this second and of the next are taken already.
+        let now = chrono::Local::now();
+        let taken = [conflict_path(&note, now, 1), conflict_path(&note, now + chrono::Duration::seconds(1), 1)];
+        for path in &taken {
+            std::fs::write(path, "outro").expect("seed");
+        }
+
+        let copy = state.write_conflict_copy(&note).expect("copy");
+
+        assert!(!taken.contains(&copy), "{copy:?}");
+        assert_eq!(std::fs::read_to_string(&copy).expect("read"), "meu texto");
+        for path in &taken {
+            assert_eq!(std::fs::read_to_string(path).expect("read"), "outro");
+        }
     }
 
     /// A linking note that cannot be read (not UTF-8) is left as it is and counted; the rename and

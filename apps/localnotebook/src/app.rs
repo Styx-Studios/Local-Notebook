@@ -107,8 +107,8 @@ pub struct LocalApp {
     watcher: Option<crate::watcher::Watcher>,
     /// When the folder was last seen changing (the debounce clock).
     fs_change: Option<std::time::Instant>,
-    /// The note this app wrote last, and when: its own save is not news.
-    saved_at: Option<(std::path::PathBuf, std::time::Instant)>,
+    /// The paths this app wrote or moved lately, each with when: its own writes are not news.
+    saved_at: Vec<(std::path::PathBuf, std::time::Instant)>,
     sidebar_open: bool,
     dialog: Option<Dialog>,
     /// The last vault is opened on the first frame, not in the constructor: building the window
@@ -249,7 +249,7 @@ impl LocalApp {
             calendar_month: crate::calendar::today_iso(),
             watcher: None,
             fs_change: None,
-            saved_at: None,
+            saved_at: Vec::new(),
             dialog: None,
             // The user's connection is read by `new`, not here: the app the tests build stays off it.
             chat: Chat::default(),
@@ -860,9 +860,9 @@ impl LocalApp {
                     };
                     if !content.is_empty() {
                         match self.vault.create_note_with(name.trim(), &content, None) {
-                            Ok(path) => {
+                            Ok(_) => {
                                 // The file we just wrote is not an outside change.
-                                self.saved_at = Some((path, std::time::Instant::now()));
+                                self.note_own_write();
                                 self.remember();
                             }
                             Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not create the note"))),
@@ -892,17 +892,28 @@ impl LocalApp {
                         });
                     });
                 if submitted && !name.trim().is_empty() {
+                    let before = self.vault.message.clone();
                     match self.vault.rename_active(name.trim()) {
                         Ok(renamed) => {
                             // Where the unsaved text went (a conflict copy, a note written back)
                             // stays in front of the link count.
                             let mut parts = Vec::new();
-                            if renamed.saved != crate::vault_state::Saved::Written
-                                && let Some(said) = self.vault.message.take()
-                            {
-                                parts.push(said);
+                            match &renamed.saved {
+                                crate::vault_state::Saved::Written => {}
+                                crate::vault_state::Saved::Conflict(_) => parts.extend(self.vault.message.take()),
+                                // Named by where the note is now, not where it was written back.
+                                crate::vault_state::Saved::Recreated(path) => {
+                                    let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+                                    parts.push(
+                                        tl!("the note was deleted or moved on disk; your text was saved again as {name}").replace("{name}", &name),
+                                    );
+                                }
                             }
-                            parts.push(i18n::tr_fmt("{count} links updated", &[("count", &renamed.links.to_string())]));
+                            if renamed.to.is_none() {
+                                parts.push(tl!("the note was not renamed").to_string());
+                            } else {
+                                parts.push(i18n::tr_fmt("{count} links updated", &[("count", &renamed.links.to_string())]));
+                            }
                             if renamed.skipped > 0 {
                                 parts.push(i18n::tr_fmt(
                                     "{count} notes could not be read and were left as they were",
@@ -911,7 +922,14 @@ impl LocalApp {
                             }
                             self.vault.message = Some(parts.join("; "));
                         }
-                        Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not rename the note"))),
+                        Err(error) => {
+                            let failed = format!("{}: {error}", tl!("could not rename the note"));
+                            // The save before the move may have said where the text went: keep it.
+                            self.vault.message = match self.vault.message.take() {
+                                Some(said) if Some(&said) != before.as_ref() => Some(format!("{said}; {failed}")),
+                                _ => Some(failed),
+                            };
+                        }
                     }
                     self.note_own_write();
                 } else if open && !cancel {
@@ -1035,9 +1053,9 @@ impl LocalApp {
             return;
         }
         match self.vault.create_note_with(&name, &markdown, None) {
-            Ok(created) => {
+            Ok(_) => {
                 // Our own write is not an outside change.
-                self.saved_at = Some((created, std::time::Instant::now()));
+                self.note_own_write();
                 self.vault.message = Some(i18n::tr_fmt("imported {name}", &[("name", &name)]));
             }
             Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not create the note"))),
@@ -1072,8 +1090,8 @@ impl LocalApp {
             let name = self.free_note_name(&base);
             let markdown = localnotebook_review::anki_to_markdown(&name, chunk);
             match self.vault.create_note_with(&name, &markdown, root.as_deref()) {
-                Ok(created) => {
-                    self.saved_at = Some((created, std::time::Instant::now()));
+                Ok(_) => {
+                    self.note_own_write();
                     written += 1;
                 }
                 Err(error) => {
@@ -1191,8 +1209,8 @@ impl LocalApp {
         };
         let root = self.vault.root.clone();
         match self.vault.create_note_with(iso, &content, root.as_deref()) {
-            Ok(path) => {
-                self.saved_at = Some((path, std::time::Instant::now()));
+            Ok(_) => {
+                self.note_own_write();
                 self.remember();
             }
             Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not create the note"))),
@@ -1373,11 +1391,12 @@ impl LocalApp {
         self.note_own_write();
     }
 
-    /// Our own write is not news from the outside: the watcher must ignore it when it comes back.
+    /// Our own writes are not news from the outside: the watcher must ignore them when they come
+    /// back. Each keeps the time it was written, and only the recent ones count.
     fn note_own_write(&mut self) {
-        if let Some(path) = self.vault.last_written.take() {
-            self.saved_at = Some((path, std::time::Instant::now()));
-        }
+        let now = std::time::Instant::now();
+        self.saved_at.extend(self.vault.take_own_writes());
+        self.saved_at.retain(|(_, at)| now.duration_since(*at) < OWN_WRITE_WINDOW);
     }
 
     /// Opens a document with the desktop's own handler (a PDF is not a note).
@@ -1421,9 +1440,10 @@ impl LocalApp {
             return;
         }
         let changed = relevant.as_slice();
-        let now = std::time::Instant::now();
-        let own = self.saved_at.as_ref().filter(|(_, at)| now.duration_since(*at) < std::time::Duration::from_secs(3)).map(|(path, _)| path.clone());
-        if crate::watcher::all_own_writes(changed, own.as_deref()) {
+        // Whatever wrote without draining (a rename, a template) is drained here, with its own time.
+        self.note_own_write();
+        let own: Vec<std::path::PathBuf> = self.saved_at.iter().map(|(path, _)| path.clone()).collect();
+        if crate::watcher::all_own_writes(changed, &own) {
             return;
         }
         let touches_open = changed.iter().any(|path| Some(path) == self.vault.active.as_ref());
@@ -1951,6 +1971,9 @@ fn window_button(ui: &mut egui::Ui, button: craft_window::Button) {
         ui.ctx().send_viewport_cmd(command);
     }
 }
+
+/// How long a write of our own is recognised when the folder watch reports it back.
+const OWN_WRITE_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[cfg(test)]
 mod tests {

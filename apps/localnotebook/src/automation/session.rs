@@ -253,7 +253,14 @@ pub fn rename_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<
         crate::vault_state::Saved::Conflict(copy) => json!({"conflictCopy": relative(vault, copy)}),
         crate::vault_state::Saved::Recreated(note) => json!({"writtenBack": relative(vault, note)}),
     };
-    Ok(json!({"name": name, "links": renamed.links, "skipped": renamed.skipped, "saved": saved, "state": state(vault)}))
+    Ok(json!({
+        "name": name,
+        "renamed": renamed.to.is_some(),
+        "links": renamed.links,
+        "skipped": renamed.skipped,
+        "saved": saved,
+        "state": state(vault),
+    }))
 }
 
 /// Write the open note (`file.save`); a note nobody edited is not written again.
