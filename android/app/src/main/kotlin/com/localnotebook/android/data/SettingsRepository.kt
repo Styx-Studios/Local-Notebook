@@ -73,7 +73,6 @@ class SettingsRepository(private val context: Context) {
                 lastStatus = p[keyUpdateStatus],
                 availableJson = p[keyUpdateAvailable],
                 dismissedVersion = p[keyUpdateDismissed],
-                pendingVersion = p[keyUpdatePending],
                 installNotice = p[keyUpdateNotice],
             )
         }
@@ -150,6 +149,5 @@ data class UpdatePrefs(
     val lastStatus: String? = null,
     val availableJson: String? = null,
     val dismissedVersion: String? = null,
-    val pendingVersion: String? = null,
     val installNotice: String? = null,
 )

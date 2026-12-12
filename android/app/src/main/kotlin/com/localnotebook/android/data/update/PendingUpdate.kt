@@ -56,19 +56,23 @@ object PendingUpdate {
     fun isStaleDownload(modifiedAt: Long, now: Long): Boolean = (now - modifiedAt) !in 0L..DOWNLOAD_KEEP_MS
 }
 
-/** An APK whose SHA-256 matched the one published for [version]. */
-data class VerifiedApk(val version: String, val file: File)
+/** An APK whose SHA-256 matched [sha256], the digest published for [version]. */
+data class VerifiedApk(val version: String, val sha256: String, val file: File)
 
 /**
- * The handoff to the system installer, inside one run of the app.
+ * The handoff to the system installer, inside one run of the app. Pure state (no disk, no clock of its own), so the
+ * JVM tests cover it.
  *
  * - The installer screen can only be opened while the app is in front: Android 10+ silently ignores activity starts
- *   from the background. A download that ends with the app in the background waits for the next resume.
- * - A verified APK is reused for the same version (e.g. after the installer was cancelled) instead of downloading
- *   it again.
+ *   from the background. A download that ends with the app in the background waits for the next resume, and is
+ *   dropped then if the release on offer changed meanwhile.
+ * - A verified APK is reused for the same version and digest (e.g. after the installer was cancelled) instead of
+ *   downloading it again; the caller still checks that the file is on disk.
  * - Once the installer is open, the "installing" state ends as soon as the user is back in the app: if the update
  *   had gone through, the system would have stopped the app; otherwise (cancelled, refused, or still installing in
- *   the background) the update card offers the update again.
+ *   the background) the update card offers the update again. Some setups never pause the app (split screen, an
+ *   installer that opens beside it): there the state ends [OPEN_TIMEOUT_MS] after the start ([expired]), or when
+ *   the user cancels it ([cancel]).
  */
 class InstallHandoff {
 
@@ -77,10 +81,14 @@ class InstallHandoff {
         data object Idle : Resume
         data object EndInstalling : Resume
         data class Deliver(val apk: VerifiedApk) : Resume
+
+        /** A delivery that waited for the app to come back, for a release no longer on offer: end "installing". */
+        data class Drop(val apk: VerifiedApk) : Resume
     }
 
     private var foreground = false
-    private var opened = false
+    private var openedAt: Long? = null
+    private var pausedSinceOpen = false
     private var waiting: VerifiedApk? = null
     private var verified: VerifiedApk? = null
 
@@ -88,8 +96,9 @@ class InstallHandoff {
         verified = apk
     }
 
-    /** The verified APK of [version], if it is still on disk. */
-    fun reusable(version: String): VerifiedApk? = verified?.takeIf { it.version == version && it.file.isFile }
+    /** The verified APK for this [version] and [sha256] (the release on offer now), if there is one. */
+    fun reusable(version: String, sha256: String?): VerifiedApk? =
+        verified?.takeIf { sha256 != null && it.version == version && it.sha256 == sha256 }
 
     /** The verified APK is no longer usable (the handoff failed). */
     fun forget() {
@@ -104,27 +113,50 @@ class InstallHandoff {
         return false
     }
 
-    /** The system installer was started. */
-    fun opened() {
-        opened = true
+    /** The system installer was started at [now]. */
+    fun opened(now: Long) {
+        openedAt = now
+        pausedSinceOpen = false
     }
 
     fun paused() {
         foreground = false
+        if (openedAt != null) pausedSinceOpen = true
     }
 
-    /** The app is in front again. */
-    fun resumed(): Resume {
+    /**
+     * The app is in front again. [offered] is the version of the release on offer now: a delivery that waited is
+     * only handed over for that same version.
+     */
+    fun resumed(offered: String?): Resume {
         foreground = true
         val apk = waiting
         if (apk != null) {
             waiting = null
-            return Resume.Deliver(apk)
+            return if (apk.version == offered) Resume.Deliver(apk) else Resume.Drop(apk)
         }
-        if (opened) {
-            opened = false
+        if (openedAt != null) {
+            openedAt = null
             return Resume.EndInstalling
         }
         return Resume.Idle
+    }
+
+    /** True once when the installer was started [OPEN_TIMEOUT_MS] ago or more and the app never paused since. */
+    fun expired(now: Long): Boolean {
+        val at = openedAt ?: return false
+        if (pausedSinceOpen || now - at < OPEN_TIMEOUT_MS) return false
+        openedAt = null
+        return true
+    }
+
+    /** The user ended "installing" by hand: nothing is delivered or awaited any more. */
+    fun cancel() {
+        openedAt = null
+        waiting = null
+    }
+
+    companion object {
+        const val OPEN_TIMEOUT_MS = 30_000L
     }
 }

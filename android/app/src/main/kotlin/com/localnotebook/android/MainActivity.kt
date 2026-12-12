@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     onCheckNow = updates::checkNow,
                     onUpdate = updates::startUpdate,
                     onDismissBanner = updates::dismissBanner,
+                    onCancelInstall = updates::cancelInstall,
                 )
             }
             val snackbar = remember { SnackbarHostState() }

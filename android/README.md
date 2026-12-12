@@ -84,8 +84,9 @@ lock-in. Tudo continua sendo arquivos de texto na sua pasta.
   só ao instalador), sem sessão própria do `PackageInstaller` nem receiver: com a sessão própria o Play Protect
   classificava o app como `POTENTIALLY_UNWANTED` (2026-12-12). O sistema sempre pede confirmação e não devolve
   resultado. A tela do sistema só abre com o app em primeiro plano (download que termina em segundo plano espera
-  a volta ao app); a volta do instalador encerra o "instalando" e o APK verificado é reaproveitado se o usuário
-  tentar de novo. Se a atualização entra, o sistema encerra o app e a próxima abertura já é a versão nova, que
+  a volta ao app); a volta do instalador encerra o "instalando" (sem pausa, como em tela dividida, ele acaba em 30 s ou
+  no "Cancelar" do cartão) e o APK verificado é reaproveitado se o usuário tentar de novo com a mesma versão e o
+  mesmo SHA-256. Se a atualização entra, o sistema encerra o app e a próxima abertura já é a versão nova, que
   mostra o "Atualizado para X". A versão pendente só é descartada se a instalada for mais nova ou depois de 1 h, e
   a abertura só apaga do cache os APKs com mais de 10 minutos.
 - Release = a mesma tag `vX.Y.Z` do desktop: a versão é uma só (`cargo xtask version set X.Y.Z` escreve o `versionName`

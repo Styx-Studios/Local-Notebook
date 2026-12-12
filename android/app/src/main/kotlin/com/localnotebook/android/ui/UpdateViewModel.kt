@@ -21,6 +21,8 @@ import com.localnotebook.android.data.update.UpdateInstaller
 import com.localnotebook.android.data.update.UpdateNet
 import com.localnotebook.android.data.update.VerifiedApk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,6 +89,9 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     /** The system installer never reports back; this tracks foreground, the verified APK and the open installer. */
     private val handoff = InstallHandoff()
 
+    /** Ends "installing" when the installer opened but the app never paused ([InstallHandoff.expired]). */
+    private var installTimeout: Job? = null
+
     init {
         viewModelScope.launch {
             settings.updatePrefs.collect { prefs -> applyPrefs(prefs) }
@@ -135,14 +140,18 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Ao abrir ou voltar ao app: verifica se a automática está ligada e já passaram 24 h. */
     fun onResume() {
-        when (val resume = handoff.resumed()) {
+        when (val resume = handoff.resumed(_state.value.available?.version)) {
             InstallHandoff.Resume.Idle -> Unit
             // Back from the system installer. Had the update gone in, the system would have stopped the app (the next
             // launch is already the new version); cancelled, refused or still installing: the card offers it again.
-            InstallHandoff.Resume.EndInstalling ->
-                _state.update { s -> if (s.progress is Progress.Installing) s.copy(progress = null) else s }
+            InstallHandoff.Resume.EndInstalling -> endInstalling()
             // The download ended while the app was in the background: open the installer now that it is in front.
             is InstallHandoff.Resume.Deliver -> viewModelScope.launch { handOver(resume.apk) }
+            // The release on offer changed while the delivery waited: it is not handed over.
+            is InstallHandoff.Resume.Drop -> {
+                endInstalling()
+                viewModelScope.launch { settings.setUpdatePending(null) }
+            }
         }
         if (resumeAfterPermission) {
             resumeAfterPermission = false
@@ -153,6 +162,18 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onPause() {
         handoff.paused()
+    }
+
+    /** "Cancel" on the card while installing: for setups where the app never pauses (split screen, some installers). */
+    fun cancelInstall() {
+        handoff.cancel()
+        endInstalling()
+    }
+
+    private fun endInstalling() {
+        installTimeout?.cancel()
+        installTimeout = null
+        _state.update { s -> if (s.progress is Progress.Installing) s.copy(progress = null) else s }
     }
 
     private suspend fun maybeAutoCheck() {
@@ -201,14 +222,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val file = File(UpdateInstaller.updatesDir(app), "local-notebook-${release.version}.apk")
             val apk = try {
-                // Already verified in this run (e.g. the installer was cancelled): no second download.
-                handoff.reusable(release.version) ?: withContext(Dispatchers.IO) {
-                    UpdateInstaller.clearDownloads(app)
-                    UpdateNet.downloadApk(release, file) { read, total ->
-                        _state.update { it.copy(progress = Progress.Downloading(release.version, read, total)) }
-                    }
-                    VerifiedApk(release.version, file)
-                }.also { handoff.verified(it) }
+                // Already verified in this run for the same version and digest (e.g. the installer was cancelled).
+                val known = handoff.reusable(release.version, release.sha256)
+                    ?.takeIf { withContext(Dispatchers.IO) { it.file.isFile } }
+                known ?: download(release, file).also { handoff.verified(it) }
             } catch (e: UpdateException) {
                 failed(e, file)
                 return@launch
@@ -216,19 +233,49 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(progress = Progress.Installing(release.version)) }
             settings.setUpdateNotice(null)
             settings.setUpdatePending(release.version)
-            // Back on the main thread: the foreground check and the installer start happen with no onPause between.
-            // In the background, the next onResume hands it over.
-            if (handoff.deliverNow(apk)) handOver(apk)
+            handOver(apk)
         }
     }
 
-    /** Opens the system installer on [apk]; the app is in front. The APK stays in the cache for the installer. */
+    private suspend fun download(release: AndroidRelease, file: File): VerifiedApk {
+        // Without a published SHA-256 there is nothing to check the file against: no download (UpdateNet agrees).
+        val sha256 = release.sha256 ?: throw UpdateException(UpdateFailure.DIGEST)
+        withContext(Dispatchers.IO) {
+            UpdateInstaller.clearDownloads(getApplication<Application>())
+            UpdateNet.downloadApk(release, file) { read, total ->
+                _state.update { it.copy(progress = Progress.Downloading(release.version, read, total)) }
+            }
+        }
+        return VerifiedApk(release.version, sha256, file)
+    }
+
+    /**
+     * Opens the system installer on [apk] if the app is in front; otherwise the next [onResume] calls this again.
+     * The APK stays in the cache for the installer, dated now so the stale-download rule counts from the handoff.
+     */
     private suspend fun handOver(apk: VerifiedApk) {
+        val app = getApplication<Application>()
         try {
-            UpdateInstaller.install(getApplication<Application>(), apk.file)
-            handoff.opened()
+            val uri = withContext(Dispatchers.IO) {
+                // Best effort: if the date cannot be set, the file is only cleared sooner, at a later launch.
+                apk.file.setLastModified(System.currentTimeMillis())
+                UpdateInstaller.contentUri(app, apk.file)
+            }
+            // Back on the main thread: the foreground check and the installer start happen with no onPause between.
+            if (!handoff.deliverNow(apk)) return
+            UpdateInstaller.open(app, uri)
+            handoff.opened(System.currentTimeMillis())
+            watchInstallTimeout()
         } catch (e: UpdateException) {
             failed(e, apk.file)
+        }
+    }
+
+    private fun watchInstallTimeout() {
+        installTimeout?.cancel()
+        installTimeout = viewModelScope.launch {
+            delay(InstallHandoff.OPEN_TIMEOUT_MS)
+            if (handoff.expired(System.currentTimeMillis())) endInstalling()
         }
     }
 

@@ -42,6 +42,8 @@ data class UpdateActions(
     val onCheckNow: () -> Unit,
     val onUpdate: () -> Unit,
     val onDismissBanner: () -> Unit,
+    /** Ends "installing" by hand (the app may never pause, e.g. in split screen). */
+    val onCancelInstall: () -> Unit,
 )
 
 /** Cartão no topo da lista: versão nova disponível (com "Atualizar" e dispensar) ou o download em curso. */
@@ -64,6 +66,9 @@ fun UpdateBanner(state: UpdateViewModel.UiState, actions: UpdateActions) {
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
+                if (progress is UpdateViewModel.Progress.Installing) {
+                    TextButton(onClick = actions.onCancelInstall) { Text(stringResource(R.string.action_cancel)) }
+                }
                 if (progress == null) {
                     TextButton(onClick = actions.onUpdate) { Text(stringResource(R.string.update_action)) }
                     IconButton(onClick = actions.onDismissBanner) {
@@ -132,6 +137,10 @@ fun UpdateSettingsSection(state: UpdateViewModel.UiState, actions: UpdateActions
                 } else {
                     Text(stringResource(R.string.update_check_now))
                 }
+            }
+            if (state.progress is UpdateViewModel.Progress.Installing) {
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = actions.onCancelInstall) { Text(stringResource(R.string.action_cancel)) }
             }
             if (state.available != null && state.progress == null) {
                 Spacer(Modifier.width(8.dp))

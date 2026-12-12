@@ -3,6 +3,7 @@ package com.localnotebook.android.data.update
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -44,16 +45,22 @@ object UpdateInstaller {
     fun canInstall(context: Context): Boolean = context.packageManager.canRequestPackageInstalls()
 
     /**
-     * Opens the system installer on [apk]. Call it only with the app in front (Android 10+ ignores background
-     * starts without an error). Throws [UpdateException] (INSTALL) when the installer cannot be opened.
+     * The `content://` URI of [apk] for the system installer. Disk work (the provider resolves canonical paths): call
+     * it off the main thread. Throws [UpdateException] (INSTALL) when the file is outside the shared folder.
      */
-    fun install(context: Context, apk: File) {
-        val uri = try {
-            FileProvider.getUriForFile(context, authority(context), apk)
-        } catch (e: IllegalArgumentException) {
-            // The file is outside the paths the provider shares (res/xml/update_paths.xml).
-            throw UpdateException(UpdateFailure.INSTALL, cause = e)
-        }
+    fun contentUri(context: Context, apk: File): Uri = try {
+        FileProvider.getUriForFile(context, authority(context), apk)
+    } catch (e: IllegalArgumentException) {
+        // The file is outside the paths the provider shares (res/xml/update_paths.xml).
+        throw UpdateException(UpdateFailure.INSTALL, cause = e)
+    }
+
+    /**
+     * Opens the system installer on [uri] (from [contentUri]). Call it on the main thread and only with the app in
+     * front (Android 10+ ignores background starts without an error). Throws [UpdateException] (INSTALL) when the
+     * installer cannot be opened.
+     */
+    fun open(context: Context, uri: Uri) {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, APK_MIME)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
