@@ -492,8 +492,7 @@ impl VaultState {
 
     fn say_written_back(&mut self, path: &Path) {
         let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-        self.message =
-            Some(crate::i18n::tr("the note was deleted or moved on disk; your text was saved again as {name}").replace("{name}", &name));
+        self.message = Some(crate::i18n::tr("the note was deleted or moved on disk; your text was saved again as {name}").replace("{name}", &name));
     }
 
     /// The re-read half of the vanished-note rule in [`Self::save`]: a dirty open note whose file
