@@ -386,7 +386,8 @@ mod tests {
         // `models` is the shared client's call; the wrapper only forwards the identity. What is
         // testable here is that a connection with no base URL fails before any request.
         let conn = Connection { id: "x".into(), provider: "custom".into(), label: "x".into(), base_url: String::new(), model: "m".into() };
-        assert!(models(&conn).is_err(), "no base URL, no request");
+        // a typed key, so the keychain is never read
+        assert!(models(&conn, "k").is_err(), "no base URL, no request");
     }
 
     #[test]
