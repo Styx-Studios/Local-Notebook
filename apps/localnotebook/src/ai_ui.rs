@@ -314,17 +314,13 @@ impl Chat {
     /// Asks the provider for its model list, on a worker thread.
     fn fetch_models(&mut self, draft: ui::ConnectionDraft, key: String) {
         let connection = connection_of(&draft);
-        // The key is not saved yet: the shared client reads it from the keychain, so trial it with
-        // the value in the field by storing it first.
-        if let Err(error) = connection.set_key(&ai::APP, &key) {
-            self.connections.failed(error);
-            return;
-        }
+        // The key in the field is used for this request only: nothing is saved before Save, so
+        // Cancel leaves the saved key as it was.
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("ai-models".into())
             .spawn(move || {
-                let _ = sender.send(ai::models(&connection));
+                let _ = sender.send(ai::models(&connection, &key));
             })
             .map_err(|error| log::warn!("ai: cannot start the models thread: {error}"))
             .ok();
