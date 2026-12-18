@@ -52,8 +52,12 @@ extra .github/workflows/android-ci.yml | the Android app (android/) has its own 
 +          distribution: temurin
 +          java-version: 17
 +
++      # Gradle cache read-only, also on a manual run from main: the release only restores what the
++      # Android CI saved on main (dependencies and wrapper), it never writes one.
 +      - name: Setup Gradle
 +        uses: gradle/actions/setup-gradle@<ref>
++        with:
++          cache-read-only: true
 +
 +      # Reconstrói a keystore e o keystore.properties a partir de 2 Secrets:
 +      #   KEYSTORE_B64            = base64 do localnotebook-release.jks
