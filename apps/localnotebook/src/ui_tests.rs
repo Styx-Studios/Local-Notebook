@@ -2689,6 +2689,9 @@ fn every_window_fits_the_narrowest_window() {
         ("palette", WindowForTest::Palette, ""),
         ("update", WindowForTest::Update, "DOWNLOAD"),
         ("close held", WindowForTest::CloseHeld, "Close without saving"),
+        ("vault held", WindowForTest::VaultHeld, "Discard the changes and open the vault"),
+        ("close moved", WindowForTest::CloseMoved, "Stay open"),
+        ("vault moved", WindowForTest::VaultMoved, "OK"),
     ];
     for (name, window, anchor) in windows {
         for theme in [ThemeMode::Dark, ThemeMode::Light] {
@@ -2827,6 +2830,9 @@ fn tab_reaches_every_control() {
         ("palette", WindowForTest::Palette),
         ("update", WindowForTest::Update),
         ("close held", WindowForTest::CloseHeld),
+        ("vault held", WindowForTest::VaultHeld),
+        ("close moved", WindowForTest::CloseMoved),
+        ("vault moved", WindowForTest::VaultMoved),
     ] {
         shells.push((name, true, window(which)));
     }
@@ -3242,11 +3248,11 @@ fn enter_on_the_conflict_notice_closes_without_touching_the_other_programs_text(
 
     assert!(harness.get_by_label("Close").is_focused(), "Close has the focus");
     harness.key_press(egui::Key::Enter);
-    harness.run();
+    harness.step();
     let app = harness.state().as_ref().expect("built");
     assert_eq!(app.vault.buffer, "# Nota\n\ndo celular", "the key reached the other program's text");
     assert!(!app.vault.dirty);
-    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close) || harness.query_by_label("Stay open").is_none());
+    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close), "Enter on Close closes the window");
     assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\ndo celular");
 }
 
@@ -3637,4 +3643,206 @@ fn opening_another_vault_writes_the_unsaved_text_first() {
     }
     harness.run();
     assert_eq!(std::fs::read_to_string(first.0.join("Nota.md")).expect("read"), "# Nota\n\nantes de trocar");
+}
+
+/// A note that cannot be written: the file is replaced by a folder of the same name.
+fn make_unwritable(note: &Path) {
+    std::fs::remove_file(note).expect("remove");
+    std::fs::create_dir(note).expect("a folder where the note was");
+}
+
+/// The palette open when the close is held: it closes, and `Enter` runs the dialog's focused button,
+/// not the palette's first command.
+#[test]
+fn the_palette_does_not_take_the_held_dialogs_enter() {
+    let scratch = Scratch::new("held-palette", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nmeu texto");
+        app.vault.touch();
+        app.open_window_for_test(crate::app::WindowForTest::Palette);
+    }
+    harness.run();
+    make_unwritable(&note);
+    request_close(&mut harness);
+    harness.run();
+    assert!(harness.get_by_label("Try again").is_focused());
+
+    std::fs::remove_dir(&note).expect("the cause goes away");
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    let app = harness.state().as_ref().expect("built");
+    assert!(harness.query_all_by_role(egui::accesskit::Role::ListBoxOption).next().is_none(), "the palette closed with the dialog");
+    assert_eq!(app.vault.root.as_deref(), Some(scratch.0.as_path()), "no palette command ran");
+    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close), "Enter ran Try again, and it closed");
+    assert!(std::fs::read_to_string(&note).expect("read").ends_with("meu texto"));
+}
+
+/// The `[[` popup open when the dialog comes up: it closes, and the dialog's `Enter` does not accept
+/// a link into the note.
+#[test]
+fn the_link_popup_does_not_take_the_held_dialogs_enter() {
+    let scratch = Scratch::new("held-popup", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    harness.run();
+    harness.key_press(egui::Key::End);
+    harness.event(egui::Event::Text("\n[[Ou".to_string()));
+    harness.run();
+    assert!(harness.state().as_ref().expect("built").vault.completion.is_some(), "the popup is open");
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.open_window_for_test(crate::app::WindowForTest::CloseHeld);
+    }
+    harness.run();
+    harness.key_press(egui::Key::Tab);
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let app = harness.state().as_ref().expect("built");
+    assert!(app.vault.completion.is_none());
+    assert!(app.vault.buffer.ends_with("[[Ou"), "a link was accepted into the note: {:?}", app.vault.buffer);
+}
+
+/// Dismissing the dialog (`Esc`, "Cancel", a click outside) gives the keyboard back to the note:
+/// what is typed next lands in it.
+#[test]
+fn dismissing_the_held_dialog_gives_the_keyboard_back_to_the_note() {
+    for (how, letter) in [("escape", "q"), ("cancel", "w"), ("outside", "z")] {
+        let scratch = Scratch::new(&format!("held-refocus-{how}"), &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+        let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+        harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+        harness.run();
+        if let Some(app) = harness.state_mut().as_mut() {
+            app.open_window_for_test(crate::app::WindowForTest::CloseHeld);
+        }
+        harness.run();
+        match how {
+            "escape" => harness.key_press(egui::Key::Escape),
+            "cancel" => harness.get_by_label("Cancel").click(),
+            _ => {
+                let corner = egui::pos2(5.0, 690.0);
+                harness.event(egui::Event::PointerMoved(corner));
+                for pressed in [true, false] {
+                    harness.event(egui::Event::PointerButton {
+                        pos: corner,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+        }
+        harness.run();
+        assert!(harness.query_by_label("Try again").is_none(), "{how}: the dialog went");
+        harness.event(egui::Event::Text(letter.to_string()));
+        harness.run();
+        assert!(harness.state().as_ref().expect("built").vault.buffer.contains(letter), "{how}: the key did not reach the note");
+    }
+}
+
+/// Behind the "could not be saved" dialog the autosave waits: when the cause goes away and another
+/// program edits the note, the editor keeps the person's text (what "Copy the whole note" copies) and
+/// "Try again" makes the conflict copy and says so.
+#[test]
+fn the_autosave_waits_behind_the_held_dialog() {
+    let scratch = Scratch::new("held-autosave", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nmeu texto");
+        app.vault.touch();
+    }
+    harness.step();
+    make_unwritable(&note);
+    request_close(&mut harness);
+    harness.run();
+    std::fs::remove_dir(&note).expect("the cause goes away");
+    std::fs::write(&note, "# Nota\n\ndo celular").expect("outside edit");
+
+    std::thread::sleep(crate::vault_state::AUTOSAVE_AFTER + std::time::Duration::from_millis(50));
+    harness.step();
+    harness.run();
+    let app = harness.state().as_ref().expect("built");
+    assert!(app.vault.dirty && app.vault.buffer.ends_with("meu texto"), "the autosave ran behind the dialog: {:?}", app.vault.buffer);
+    assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\ndo celular");
+
+    harness.get_by_label("Try again").click();
+    harness.run();
+    harness.get_by_label_contains(", beside it.");
+}
+
+/// A vault switch whose save made a conflict copy, and then the other vault would not open: the
+/// notice still says where the text went, and in which vault.
+#[test]
+fn a_vault_that_does_not_open_after_a_conflict_still_says_where_the_text_went() {
+    let first = Scratch::new("switch-conflict-fail", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&first, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nmeu texto");
+        app.vault.touch();
+    }
+    harness.step();
+    std::fs::write(first.0.join("Nota.md"), "# Nota\n\ndo celular").expect("outside edit");
+    if let Some(app) = harness.state_mut().as_mut() {
+        // A file is no vault: reading it as a folder fails.
+        app.open_vault_for_test(first.0.join("Outra.md"));
+    }
+    harness.run();
+    let message = harness.state().as_ref().expect("built").vault.message.clone().unwrap_or_default();
+    assert!(message.contains("could not open the vault"), "{message}");
+    let notice = harness.get_by_label_contains(", beside it.");
+    let text = notice.accesskit_node().label().or_else(|| notice.accesskit_node().value()).unwrap_or_default();
+    assert!(text.contains(&first.0.display().to_string()), "{text}");
+    harness.get_by_label("OK");
+}
+
+/// An agent's `note.write` to the open note waits while the "could not be saved" dialog is up: the
+/// person's text stays in the editor, and the agent is told why.
+#[test]
+fn an_agents_write_to_the_open_note_waits_for_the_held_dialog() {
+    let scratch = Scratch::new("held-agent", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nmeu texto");
+        app.vault.touch();
+        app.open_window_for_test(crate::app::WindowForTest::CloseHeld);
+    }
+    harness.run();
+    let ctx = harness.ctx.clone();
+    let app = harness.state_mut().as_mut().expect("built");
+    for params in [serde_json::json!({"text": "# do agente\n"}), serde_json::json!({"path": "Nota.md", "text": "# do agente\n"})] {
+        let error = app.live_exec(&ctx, "note.write", &params).expect_err("refused");
+        assert!(error.contains("could not be saved"), "{error}");
+        assert!(app.vault.buffer.ends_with("meu texto"));
+    }
+    // Another note is no business of the dialog's.
+    app.held = None;
+    assert!(app.live_exec(&ctx, "note.write", &serde_json::json!({"text": "# Nota\n\nmeu texto"})).is_ok());
+}
+
+/// The held dialogs fit the narrowest window in every language the app ships (Japanese only in a
+/// build with the CJK faces, which CI may leave out: without them there is nothing to draw it with).
+#[test]
+fn the_held_dialogs_fit_the_narrowest_window_in_every_language() {
+    use crate::app::WindowForTest;
+    let languages: &[&str] = if crate::fonts::CRAFT_FONTS.is_empty() { &["pt-br", "es"] } else { &["pt-br", "es", "ja"] };
+    for &language in languages {
+        for window in [WindowForTest::CloseHeld, WindowForTest::VaultHeld, WindowForTest::CloseMoved, WindowForTest::VaultMoved] {
+            let (vault, _state) = demo_vault(&format!("narrow-held-{language}-{window:?}"));
+            // The faces first (the shell draws its first frame in English), then the language.
+            crate::i18n::set_language("en");
+            let mut harness = shell_sized(craft_icons::ThemeMode::Dark, NARROW.0, NARROW.1);
+            crate::fonts::install(&harness.ctx);
+            harness.run();
+            crate::i18n::set_language(language);
+            open_the_vault(&mut harness, &vault);
+            if let Some(app) = harness.state_mut().as_mut() {
+                app.open_window_for_test(window);
+            }
+            harness.run_steps(3);
+            assert!(harness.query_by_role(egui::accesskit::Role::Dialog).is_some(), "{language} {window:?}: no dialog");
+            assert_inside_the_window(&harness, &format!("{language} {window:?}"), NARROW.0);
+        }
+    }
+    crate::i18n::set_language("en");
 }

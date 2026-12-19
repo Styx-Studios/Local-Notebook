@@ -48,7 +48,7 @@ enum Dialog {
 
 /// The windows the narrow-window test opens, one by one (test-only: the app never asks for them by name).
 #[cfg(test)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WindowForTest {
     NewNote,
     Rename,
@@ -63,6 +63,12 @@ pub(crate) enum WindowForTest {
     Palette,
     Update,
     CloseHeld,
+    /// The held vault switch ("Discard the changes and open the vault").
+    VaultHeld,
+    /// The notice after a close whose text went to a conflict copy ("Close", "Stay open").
+    CloseMoved,
+    /// The notice after a vault switch whose text went to a conflict copy ("OK").
+    VaultMoved,
 }
 
 /// The dev-only window capture (`LOCALNOTEBOOK_QA_SHOT="<png>" LOCALNOTEBOOK_QA_VAULT="<folder>"
@@ -128,7 +134,7 @@ pub struct LocalApp {
     pub(crate) roots: Option<craft_mcp::automation::Roots>,
     /// A close (or a vault switch) that stopped to say something: the note could not be written, or
     /// its text went somewhere else. See [`closing`].
-    held: Option<Held>,
+    pub(crate) held: Option<Held>,
     /// A close request was looked at in this frame's logic: the look after the page (which may have
     /// edited the note) is the second one, and does not decide twice.
     close_seen: bool,
@@ -213,6 +219,19 @@ impl LocalApp {
             WindowForTest::Update => self.offer_update_for_test(),
             WindowForTest::CloseHeld => {
                 self.set_held(Held::Unsaved { reason: "could not save the note: the reason".to_string(), then: Pending::Close });
+            }
+            WindowForTest::VaultHeld => self.set_held(Held::Unsaved {
+                reason: "could not save the note that was open: the reason".to_string(),
+                then: Pending::OpenVault(PathBuf::from("elsewhere")),
+            }),
+            WindowForTest::CloseMoved | WindowForTest::VaultMoved => {
+                let notice = closing::Notice {
+                    title: tl!("Your text was saved in a conflict copy").to_string(),
+                    text: tl!("The note changed on disk while it was open. Your text was saved as {name}, beside it.")
+                        .replace("{name}", "Nota (conflict 2026-12-19 10-00).md"),
+                };
+                let after = if window == WindowForTest::CloseMoved { After::Close } else { After::Nothing };
+                self.set_held(Held::Moved { notice, after });
             }
         }
     }

@@ -52,7 +52,7 @@ impl LocalApp {
     }
 
     /// Run one command on the open vault, then apply the window's effects.
-    fn live_exec(&mut self, ctx: &egui::Context, id: &str, params: &Value) -> Result<Value, String> {
+    pub(crate) fn live_exec(&mut self, ctx: &egui::Context, id: &str, params: &Value) -> Result<Value, String> {
         if !catalogue::has(id) {
             return Err(format!("unknown command `{id}`: command_list lists what this app has"));
         }
