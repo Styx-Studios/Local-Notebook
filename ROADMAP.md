@@ -24,10 +24,13 @@ list what changed in each version.
   is reported and leaves the note on disk untouched, with the text still unsaved in the editor. The autosave runs on
   time with no further input (a task ticked in the reading view is written too). Closing the window (X, `Alt+F4`,
   File → Exit, the taskbar), switching notes and opening another vault write what is pending first. A close or a vault
-  switch whose save fails is held with a dialog that says why and offers Try again, Copy the whole note and Close
-  without saving (or Discard the changes and open the vault); a close whose text went to a conflict copy, or wrote a
-  deleted note back, stops once to say where the text is. Ending the Windows session (sign out, shut down) is not
-  seen by the app: text typed in the autosave's last 800 ms can be lost there.
+  switch whose save fails is held with a modal dialog that says why and offers Try again (focused), Copy the whole
+  note, Close without saving (or Discard the changes and open the vault) and Cancel; a close whose text went to a
+  conflict copy, or wrote a deleted note back, stops once to say where the text is (Close focused, Stay open), and a
+  vault switch that made a conflict copy says which file and which vault it stayed in. While such a dialog is up the
+  note behind it takes no key or click. A key typed in the very frame a close is held is dropped (the text before it
+  is saved). Ending the Windows session (sign out, shut down) is not seen by the app: text typed in the autosave's last
+  800 ms can be lost there.
 - **Slash commands**: `/` at the start of a word (start of line or after a space, outside a code block) opens the
   list of what can be inserted — headings `h1`/`h2`/`h3`, `bold`, `italic`, `strike`, `highlight`, `inline`,
   `comment`, `list`, `numlist`, `task`, `table`, `code`, `quote`, `hr`, `wikilink`, `embed`, `link`, `image`,

@@ -29,7 +29,7 @@ use crate::vault_state::{VaultState, ViewMode};
 mod closing;
 mod commands;
 
-use closing::{Held, Pending};
+use closing::{After, Held, Pending};
 
 /// A small dialog the page opens on top of itself.
 enum Dialog {
@@ -134,6 +134,12 @@ pub struct LocalApp {
     close_seen: bool,
     /// This frame held the close.
     close_held_now: bool,
+    /// This frame let the close through without writing ("Close without saving").
+    close_unsaved_now: bool,
+    /// The held dialog already gave the keyboard to its safe button.
+    held_focused: bool,
+    /// The `Esc` of this frame, taken in the logic for the held dialog (it is modal: the key is its own).
+    held_escape: bool,
     /// The person chose "Close without saving": the next close goes through without writing.
     close_without_saving: bool,
 }
@@ -206,7 +212,7 @@ impl LocalApp {
             WindowForTest::Palette => self.palette.open(),
             WindowForTest::Update => self.offer_update_for_test(),
             WindowForTest::CloseHeld => {
-                self.held = Some(Held::Unsaved { reason: "could not save the note: the reason".to_string(), then: Pending::Close });
+                self.set_held(Held::Unsaved { reason: "could not save the note: the reason".to_string(), then: Pending::Close });
             }
         }
     }
@@ -280,6 +286,9 @@ impl LocalApp {
             held: None,
             close_seen: false,
             close_held_now: false,
+            close_unsaved_now: false,
+            held_focused: false,
+            held_escape: false,
             close_without_saving: false,
         };
 
@@ -1380,16 +1389,27 @@ impl LocalApp {
 
     fn open_vault(&mut self, path: PathBuf) {
         // The note being left is written first. When it cannot be, the vault is not switched and the
-        // held dialog offers the ways out (try again, copy the note, discard and open); a conflict
-        // copy or a note written back has said so on the status line.
-        if self.vault.dirty
-            && let Err(reason) = self.write_pending()
-        {
-            self.held = Some(Held::Unsaved { reason, then: Pending::OpenVault(path) });
-            return;
+        // held dialog offers the ways out (try again, copy the note, discard and open). When the text
+        // went to a conflict copy (or wrote a deleted note back), the notice after the switch names the
+        // file and the vault it stayed in.
+        let mut moved = None;
+        if self.vault.dirty {
+            match self.write_pending() {
+                Ok(notice) => moved = notice,
+                Err(reason) => {
+                    self.set_held(Held::Unsaved { reason, then: Pending::OpenVault(path) });
+                    return;
+                }
+            }
         }
+        let left = self.vault.root.clone();
         match self.vault.open(path.clone()) {
             Ok(()) => {
+                if let Some(mut notice) = moved {
+                    let vault = left.map(|root| root.display().to_string()).unwrap_or_default();
+                    notice.text = format!("{} {}", notice.text, tl!("It is in the vault you left: {path}").replace("{path}", &vault));
+                    self.set_held(Held::Moved { notice, after: After::Nothing });
+                }
                 self.vault.open_first_note();
                 // The OS watch: a note changed elsewhere (another editor, a sync client) shows up.
                 self.watcher = crate::watcher::Watcher::start(&path);
@@ -1781,10 +1801,20 @@ impl LocalApp {
         // Closing writes what is pending before anything else of this frame runs (and again after the page).
         self.close_seen = false;
         self.close_held_now = false;
+        self.close_unsaved_now = false;
         if ctx.input(|input| input.viewport().close_requested()) {
             self.on_close_request(ctx);
             wake = true;
         }
+        // The close was held: the page applies none of this frame's input. The save may have put
+        // another program's text in the editor (a conflict), and a key of this frame must not land in
+        // it; the key is lost, what was typed before it is in the conflict copy.
+        if self.close_held_now {
+            ctx.input_mut(|input| input.events.clear());
+        }
+        // The held dialog is modal: `Esc` is its own, and the window's shortcuts wait.
+        let modal = self.held.is_some();
+        self.held_escape = modal && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
 
         if std::mem::take(&mut self.restore_pending)
             && let Some(path) = self.prefs.last_vault.clone()
@@ -1811,7 +1841,7 @@ impl LocalApp {
             wake = true;
         }
 
-        if self.review.handle_keys(&mut self.vault, ctx) {
+        if !modal && self.review.handle_keys(&mut self.vault, ctx) {
             wake = true;
         }
 
@@ -1830,112 +1860,111 @@ impl LocalApp {
                 wake = true;
             }
         }
-        let save_shortcut = ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::S));
-        if save_shortcut && self.vault.dirty {
-            self.save();
-        }
-        // Back and forward: the mouse's side buttons and `Alt+←`/`Alt+→`, the same pair every
-        // browser has. Only when a note is open.
-        if self.vault.active.is_some() {
-            match crate::history::requested(ctx) {
-                Some(crate::history::Direction::Back) => {
-                    self.vault.go_back();
-                    // The editor must not also move the caret with the same key press.
-                    ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft));
-                    wake = true;
+        if !modal {
+            let save_shortcut = ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::S));
+            if save_shortcut && self.vault.dirty {
+                self.save();
+            }
+            // Back and forward: the mouse's side buttons and `Alt+←`/`Alt+→`, the same pair every
+            // browser has. Only when a note is open.
+            if self.vault.active.is_some() {
+                match crate::history::requested(ctx) {
+                    Some(crate::history::Direction::Back) => {
+                        self.vault.go_back();
+                        // The editor must not also move the caret with the same key press.
+                        ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft));
+                        wake = true;
+                    }
+                    Some(crate::history::Direction::Forward) => {
+                        self.vault.go_forward();
+                        ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowRight));
+                        wake = true;
+                    }
+                    None => {}
                 }
-                Some(crate::history::Direction::Forward) => {
-                    self.vault.go_forward();
-                    ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowRight));
-                    wake = true;
+            }
+            let search_shortcut = ctx.input(|input| input.modifiers.command && input.modifiers.shift && input.key_pressed(egui::Key::F));
+            if search_shortcut && self.vault.root.is_some() {
+                self.toggle_search();
+                wake = true;
+            }
+            let outline_shortcut = ctx.input(|input| input.modifiers.command && input.modifiers.shift && input.key_pressed(egui::Key::O));
+            if outline_shortcut && self.vault.root.is_some() {
+                self.vault.outline_open = !self.vault.outline_open;
+                self.remember();
+                wake = true;
+            }
+            // Zoom of the reading view: `Ctrl+=`, `Ctrl+-` and `Ctrl+0` for the middle. Consumed before
+            // the note sees the key, or the editor would insert the character.
+            let zoom_step = ctx.input(|input| {
+                if !input.modifiers.command {
+                    return 0;
                 }
-                None => {}
+                if input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus) {
+                    1
+                } else if input.key_pressed(egui::Key::Minus) {
+                    -1
+                } else {
+                    0
+                }
+            });
+            if zoom_step != 0 {
+                self.vault.zoom = (self.vault.zoom + 0.1 * zoom_step as f32).clamp(crate::prefs::ZOOM_MIN, crate::prefs::ZOOM_MAX);
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Equals));
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Minus));
+                wake = true;
             }
-        }
-        let search_shortcut = ctx.input(|input| input.modifiers.command && input.modifiers.shift && input.key_pressed(egui::Key::F));
-        if search_shortcut && self.vault.root.is_some() {
-            self.toggle_search();
-            wake = true;
-        }
-        let outline_shortcut = ctx.input(|input| input.modifiers.command && input.modifiers.shift && input.key_pressed(egui::Key::O));
-        if outline_shortcut && self.vault.root.is_some() {
-            self.vault.outline_open = !self.vault.outline_open;
-            self.remember();
-            wake = true;
-        }
-        // Zoom of the reading view: `Ctrl+=`, `Ctrl+-` and `Ctrl+0` for the middle. Consumed before
-        // the note sees the key, or the editor would insert the character.
-        let zoom_step = ctx.input(|input| {
-            if !input.modifiers.command {
-                return 0;
+            if ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::Num0)) {
+                self.vault.zoom = 1.0;
+                wake = true;
             }
-            if input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus) {
-                1
-            } else if input.key_pressed(egui::Key::Minus) {
-                -1
-            } else {
-                0
+            // Find in the note being read: `Ctrl+F` opens the bar over the reading view (`Ctrl+Shift+F`
+            // is the vault search). Nothing to scroll in the editor, so the key is ignored there.
+            if ctx.input(|input| input.modifiers.command && !input.modifiers.shift && input.key_pressed(egui::Key::F))
+                && self.vault.view.shows_reading()
+                && self.vault.active.is_some()
+            {
+                self.vault.find.open();
+                wake = true;
             }
-        });
-        if zoom_step != 0 {
-            self.vault.zoom = (self.vault.zoom + 0.1 * zoom_step as f32).clamp(crate::prefs::ZOOM_MIN, crate::prefs::ZOOM_MAX);
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Equals));
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Minus));
-            wake = true;
-        }
-        if ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::Num0)) {
-            self.vault.zoom = 1.0;
-            wake = true;
-        }
-        // Find in the note being read: `Ctrl+F` opens the bar over the reading view (`Ctrl+Shift+F`
-        // is the vault search). Nothing to scroll in the editor, so the key is ignored there.
-        if ctx.input(|input| input.modifiers.command && !input.modifiers.shift && input.key_pressed(egui::Key::F))
-            && self.vault.view.shows_reading()
-            && self.vault.active.is_some()
-        {
-            self.vault.find.open();
-            wake = true;
-        }
-        // A note at random: the reader's "get me somewhere I have not been today".
-        if ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::R)) && self.vault.root.is_some() {
-            self.open_random_note();
-            wake = true;
-        }
-        // Flashcards from the note in front of the reader: the Ação-Artefato entry, same as the
-        // menu and the tree's context menu.
-        // Consumed before Ctrl+K below: egui matches Ctrl+K with Shift held too, and that is the palette.
-        let flashcards_shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::K));
-        if flashcards_shortcut && self.vault.active.is_some() {
-            self.start_flashcards();
-            wake = true;
-        }
-        // The command palette: Ctrl+K opens it, and the same key closes it.
-        if craft_palette::Palette::shortcut_pressed(ctx) {
-            self.palette.toggle();
-            wake = true;
-        }
-        // The flashcards dialog is drawn over everything and takes Escape for itself (it closes).
-        let mut escape = ctx.input(|input| input.key_pressed(egui::Key::Escape)) && !self.flashcards.open;
-        if escape && self.vault.find.open {
-            // The find bar closes before anything else looks at Escape.
-            self.vault.find.close();
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-            escape = false;
-            wake = true;
-        }
-        if escape && self.vault.search.open && !self.vault.search.query.is_empty() {
-            // Escape clears the box first, closes the panel second: losing the query to a stray key
-            // press is worse than one more key.
-            self.vault.search.query.clear();
-            self.vault.search.results.clear();
-            self.vault.search.invalidate();
-            // Taken: the held dialog drawn later reads only an `Esc` nobody used.
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-            wake = true;
-        } else if escape && self.vault.search.open {
-            self.vault.search.open = false;
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-            wake = true;
+            // A note at random: the reader's "get me somewhere I have not been today".
+            if ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::R)) && self.vault.root.is_some() {
+                self.open_random_note();
+                wake = true;
+            }
+            // Flashcards from the note in front of the reader: the Ação-Artefato entry, same as the
+            // menu and the tree's context menu.
+            // Consumed before Ctrl+K below: egui matches Ctrl+K with Shift held too, and that is the palette.
+            let flashcards_shortcut = ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::K));
+            if flashcards_shortcut && self.vault.active.is_some() {
+                self.start_flashcards();
+                wake = true;
+            }
+            // The command palette: Ctrl+K opens it, and the same key closes it.
+            if craft_palette::Palette::shortcut_pressed(ctx) {
+                self.palette.toggle();
+                wake = true;
+            }
+            // The flashcards dialog is drawn over everything and takes Escape for itself (it closes).
+            let mut escape = ctx.input(|input| input.key_pressed(egui::Key::Escape)) && !self.flashcards.open;
+            if escape && self.vault.find.open {
+                // The find bar closes before anything else looks at Escape.
+                self.vault.find.close();
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                escape = false;
+                wake = true;
+            }
+            if escape && self.vault.search.open && !self.vault.search.query.is_empty() {
+                // Escape clears the box first, closes the panel second: losing the query to a stray key
+                // press is worse than one more key.
+                self.vault.search.query.clear();
+                self.vault.search.results.clear();
+                self.vault.search.invalidate();
+                wake = true;
+            } else if escape && self.vault.search.open {
+                self.vault.search.open = false;
+                wake = true;
+            }
         }
         self.vault.refresh_search();
         if self.vault.autosave() {
@@ -1989,7 +2018,6 @@ impl LocalApp {
         self.diagnostics(ui);
         self.calendar(ui);
         self.help(ui);
-        let palette_was_open = self.palette.is_open();
         self.palette(ui.ctx());
 
         // The update prompt and its progress, drawn last so it sits above the window's content.
@@ -2008,7 +2036,7 @@ impl LocalApp {
             self.on_close_request(ui.ctx());
         }
         // Drawn after the update card and the palette, in the foreground: nothing covers it.
-        self.held_dialog(ui, palette_was_open);
+        self.held_dialog(ui, self.held_escape);
         self.schedule_autosave(ui.ctx());
     }
 }

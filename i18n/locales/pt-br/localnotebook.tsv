@@ -408,5 +408,8 @@
 	the whole note was copied to the clipboard	a nota inteira foi copiada para a área de transferência
 	The note changed on disk while it was open. Your text was saved as {name}, beside it.	A nota mudou no disco enquanto estava aberta. Seu texto foi salvo como {name}, ao lado dela.
 	The note had been deleted or moved on disk. Your text was written again as {name}.	A nota tinha sido apagada ou movida no disco. Seu texto foi gravado de novo como {name}.
-	Your text was saved elsewhere	Seu texto foi salvo em outro lugar
 	Stay open	Ficar aberta
+	Your text was saved in a conflict copy	Seu texto foi salvo numa cópia de conflito
+	The note was written again	A nota foi gravada de novo
+	It is in the vault you left: {path}	Ela está no cofre que você deixou: {path}
+	OK	OK

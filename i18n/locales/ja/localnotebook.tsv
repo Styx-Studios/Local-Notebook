@@ -408,5 +408,8 @@
 	the whole note was copied to the clipboard	ノート全体をクリップボードにコピーしました
 	The note changed on disk while it was open. Your text was saved as {name}, beside it.	開いている間にノートがディスク上で変更されました。テキストは隣の {name} として保存されました。
 	The note had been deleted or moved on disk. Your text was written again as {name}.	ノートはディスク上で削除または移動されていました。テキストは {name} として書き戻されました。
-	Your text was saved elsewhere	テキストは別の場所に保存されました
 	Stay open	開いたままにする
+	Your text was saved in a conflict copy	テキストは競合コピーに保存されました
+	The note was written again	ノートを書き戻しました
+	It is in the vault you left: {path}	離れた保管庫にあります: {path}
+	OK	OK

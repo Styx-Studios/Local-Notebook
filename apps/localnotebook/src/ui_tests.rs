@@ -2975,7 +2975,7 @@ fn a_close_that_cannot_save_is_held_and_offers_a_way_out() {
     harness.run();
     let app = harness.state().as_ref().expect("built");
     assert!(app.vault.dirty && app.vault.buffer.ends_with("texto que não pode sumir"), "the text is still in the editor");
-    harness.get_by_label_contains("could not be saved");
+    assert_eq!(harness.get_by_role(egui::accesskit::Role::Dialog).accesskit_node().label().as_deref(), Some("The note could not be saved"));
     harness.get_by_label("Copy the whole note");
 
     // The folder goes away and the note is back as it was: "Try again" writes the note and closes.
@@ -3105,7 +3105,7 @@ fn a_close_that_wrote_a_deleted_note_back_says_so() {
 
     assert!(window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "the close stops to tell");
     harness.run();
-    harness.get_by_label_contains("written again");
+    harness.get_by_label_contains("Your text was written again");
     assert_eq!(std::fs::read_to_string(&note).expect("written back"), "# Nota\n\nmeu texto");
 }
 
@@ -3363,7 +3363,7 @@ fn a_logic_only_frame_holds_a_close_that_cannot_save() {
 /// "Try again" that ends in a conflict copy, or in a note written back, leads to the notice.
 #[test]
 fn try_again_that_moves_the_text_leads_to_the_notice() {
-    for (tag, outside, expected) in [("conflict", Some("do celular"), ", beside it."), ("recreated", None, "written again")] {
+    for (tag, outside, expected) in [("conflict", Some("do celular"), ", beside it."), ("recreated", None, "Your text was written again")] {
         let scratch = Scratch::new(&format!("retry-{tag}"), &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
         let note = scratch.0.join("Nota.md");
         let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
@@ -3401,7 +3401,7 @@ fn the_notice_of_a_note_written_back_has_a_title_that_says_so() {
     std::fs::remove_file(scratch.0.join("Nota.md")).expect("outside delete");
     request_close(&mut harness);
     harness.run();
-    harness.get_by_label("The note was written again");
+    assert_eq!(harness.get_by_role(egui::accesskit::Role::Dialog).accesskit_node().label().as_deref(), Some("The note was written again"));
     assert!(harness.query_by_label("Your text was saved elsewhere").is_none());
 }
 
