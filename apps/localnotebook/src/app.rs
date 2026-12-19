@@ -144,6 +144,11 @@ pub struct LocalApp {
     close_unsaved_now: bool,
     /// The held dialog already gave the keyboard to its safe button.
     held_focused: bool,
+    /// Where the keyboard was before the held dialog took it: it goes back there when the dialog is
+    /// dismissed and the window stays.
+    held_return: Option<egui::Id>,
+    /// The keyboard to give back on this frame, the held dialog being gone.
+    refocus: Option<egui::Id>,
     /// The `Esc` of this frame, taken in the logic for the held dialog (it is modal: the key is its own).
     held_escape: bool,
     /// The person chose "Close without saving": the next close goes through without writing.
@@ -307,6 +312,8 @@ impl LocalApp {
             close_held_now: false,
             close_unsaved_now: false,
             held_focused: false,
+            held_return: None,
+            refocus: None,
             held_escape: false,
             close_without_saving: false,
         };
@@ -421,7 +428,8 @@ impl LocalApp {
 
     /// The command palette, when open: runs what the user picked.
     fn palette(&mut self, ctx: &egui::Context) {
-        if !self.palette.is_open() {
+        // Not under the held dialog: the palette reads `Enter` wherever the focus is.
+        if !self.palette.is_open() || self.held.is_some() {
             return;
         }
         let commands = self.commands(ctx);
@@ -1421,14 +1429,14 @@ impl LocalApp {
                 }
             }
         }
-        let left = self.vault.root.clone();
+        // Said whether the other vault opens or not: the old one is left either way.
+        if let Some(mut notice) = moved {
+            let vault = self.vault.root.as_ref().map(|root| root.display().to_string()).unwrap_or_default();
+            notice.text = format!("{} {}", notice.text, tl!("It is in the vault you left: {path}").replace("{path}", &vault));
+            self.set_held(Held::Moved { notice, after: After::Nothing });
+        }
         match self.vault.open(path.clone()) {
             Ok(()) => {
-                if let Some(mut notice) = moved {
-                    let vault = left.map(|root| root.display().to_string()).unwrap_or_default();
-                    notice.text = format!("{} {}", notice.text, tl!("It is in the vault you left: {path}").replace("{path}", &vault));
-                    self.set_held(Held::Moved { notice, after: After::Nothing });
-                }
                 self.vault.open_first_note();
                 // The OS watch: a note changed elsewhere (another editor, a sync client) shows up.
                 self.watcher = crate::watcher::Watcher::start(&path);
@@ -1499,7 +1507,9 @@ impl LocalApp {
     /// keystroke after it would otherwise wait on disk for the next mouse move. Nothing is asked
     /// while nothing is pending.
     fn schedule_autosave(&self, ctx: &egui::Context) {
-        if let Some(after) = self.vault.autosave_due_in() {
+        if self.held.is_none()
+            && let Some(after) = self.vault.autosave_due_in()
+        {
             ctx.request_repaint_after(after);
         }
     }
@@ -1825,9 +1835,10 @@ impl LocalApp {
             self.on_close_request(ctx);
             wake = true;
         }
-        // The close was held: the page applies none of this frame's input. The save may have put
-        // another program's text in the editor (a conflict), and a key of this frame must not land in
-        // it; the key is lost, what was typed before it is in the conflict copy.
+        // The close was held: this frame's keys and text are dropped before the page draws (a click
+        // or a scroll still comes from the pointer's state). The save may have put another program's
+        // text in the editor (a conflict), and a key of this frame must not land in it; the key is
+        // lost, what was typed before it is in the conflict copy.
         if self.close_held_now {
             ctx.input_mut(|input| input.events.clear());
         }
@@ -1986,7 +1997,10 @@ impl LocalApp {
             }
         }
         self.vault.refresh_search();
-        if self.vault.autosave() {
+        // Not behind the held dialog: "Try again" is what writes, so the text the person sees, copies
+        // and decides about stays the one in the editor (an autosave could make a conflict copy and
+        // put another program's text there).
+        if self.held.is_none() && self.vault.autosave() {
             // The autosave's own write comes back through the watcher; it is not news from outside.
             self.note_own_write();
             wake = true;
@@ -2055,7 +2069,18 @@ impl LocalApp {
             self.on_close_request(ui.ctx());
         }
         // Drawn after the update card and the palette, in the foreground: nothing covers it.
+        // The keyboard back to where it was before the held dialog, one frame after the dialog went:
+        // asked for after the page, in a frame whose page is no longer behind the modal, or egui
+        // takes the focus away again from a widget it still counts as covered.
+        if self.held.is_none()
+            && let Some(id) = self.refocus.take()
+        {
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
         self.held_dialog(ui, self.held_escape);
+        if self.refocus.is_some() {
+            ui.ctx().request_repaint();
+        }
         self.schedule_autosave(ui.ctx());
     }
 }

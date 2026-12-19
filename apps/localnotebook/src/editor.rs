@@ -236,8 +236,11 @@ fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
         }
     }
     // The popups' keys, consumed before the widget draws, so an `Enter` meant for the popup does
-    // not also reach the note. With no popup open the keys belong to the editor and are not touched.
+    // not also reach the note. With no popup open the keys belong to the editor and are not touched,
+    // and so they are when another widget has the keyboard (a dialog in front). `Esc` has already
+    // taken the editor's focus away when it gets here, so no focus at all still counts as the editor's.
     if (state.completion.is_some() || state.slash.is_some())
+        && ui.memory(|memory| memory.focused().is_none_or(|focused| focused == editor_id))
         && let Some(popup) = crate::completions::take_keys(ui)
     {
         if let Some(completion) = state.completion.clone() {

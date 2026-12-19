@@ -28,8 +28,10 @@ list what changed in each version.
   note, Close without saving (or Discard the changes and open the vault) and Cancel; a close whose text went to a
   conflict copy, or wrote a deleted note back, stops once to say where the text is (Close focused, Stay open), and a
   vault switch that made a conflict copy says which file and which vault it stayed in. While such a dialog is up the
-  note behind it takes no key or click. A key typed in the very frame a close is held is dropped (the text before it
-  is saved). Ending the Windows session (sign out, shut down) is not seen by the app: text typed in the autosave's last
+  note behind it is left alone: the keyboard is the dialog's (the palette closes and the link popups leave its keys alone), clicks stop at
+  the dialog, the autosave waits for Try again, and an agent's `note.write` to that note is refused; dismissing the
+  dialog gives the keyboard back to where it was. The keys and text typed in the very frame a close is held are
+  dropped (the text before them is saved). Ending the Windows session (sign out, shut down) is not seen by the app: text typed in the autosave's last
   800 ms can be lost there.
 - **Slash commands**: `/` at the start of a word (start of line or after a space, outside a code block) opens the
   list of what can be inserted — headings `h1`/`h2`/`h3`, `bold`, `italic`, `strike`, `highlight`, `inline`,

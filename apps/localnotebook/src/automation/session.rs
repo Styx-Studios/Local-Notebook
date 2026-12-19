@@ -354,7 +354,7 @@ pub fn diagnostics(vault: &VaultState) -> Value {
 
 /// The file a note reference names: an absolute path, a vault-relative path (`Pasta/Nota.md`, the
 /// `.md` optional) or a bare note name (refused when two notes share it).
-fn note_path(vault: &VaultState, asked: &str) -> Result<PathBuf, String> {
+pub(crate) fn note_path(vault: &VaultState, asked: &str) -> Result<PathBuf, String> {
     let text = clean(asked);
     if text.is_empty() {
         return Err("`path` is empty: a note needs one".into());

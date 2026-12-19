@@ -2937,6 +2937,18 @@ fn request_close(harness: &mut Shell) {
 }
 
 /// The commands the last frame sent to the window.
+/// Presses `key` in one frame and returns that frame's window commands (`key_press` spends a frame on
+/// the press and another on the release, and the harness keeps only the last frame's output).
+fn press_for_commands(harness: &mut Shell, key: egui::Key) -> Vec<egui::ViewportCommand> {
+    let event = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+    harness.input_mut().events.push(event(true));
+    harness.step();
+    let commands = window_commands(harness);
+    harness.input_mut().events.push(event(false));
+    harness.step();
+    commands
+}
+
 fn window_commands(harness: &Shell) -> Vec<egui::ViewportCommand> {
     harness.output().viewport_output.get(&egui::ViewportId::ROOT).map(|output| output.commands.clone()).unwrap_or_default()
 }
@@ -3247,12 +3259,11 @@ fn enter_on_the_conflict_notice_closes_without_touching_the_other_programs_text(
     harness.run();
 
     assert!(harness.get_by_label("Close").is_focused(), "Close has the focus");
-    harness.key_press(egui::Key::Enter);
-    harness.step();
+    let commands = press_for_commands(&mut harness, egui::Key::Enter);
     let app = harness.state().as_ref().expect("built");
     assert_eq!(app.vault.buffer, "# Nota\n\ndo celular", "the key reached the other program's text");
     assert!(!app.vault.dirty);
-    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close), "Enter on Close closes the window");
+    assert!(commands.contains(&egui::ViewportCommand::Close), "Enter on Close closes the window");
     assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\ndo celular");
 }
 
@@ -3670,12 +3681,12 @@ fn the_palette_does_not_take_the_held_dialogs_enter() {
     assert!(harness.get_by_label("Try again").is_focused());
 
     std::fs::remove_dir(&note).expect("the cause goes away");
-    harness.key_press(egui::Key::Enter);
-    harness.step();
+    std::fs::write(&note, "# Nota\n").expect("the note as it was");
+    let commands = press_for_commands(&mut harness, egui::Key::Enter);
     let app = harness.state().as_ref().expect("built");
     assert!(harness.query_all_by_role(egui::accesskit::Role::ListBoxOption).next().is_none(), "the palette closed with the dialog");
     assert_eq!(app.vault.root.as_deref(), Some(scratch.0.as_path()), "no palette command ran");
-    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close), "Enter ran Try again, and it closed");
+    assert!(commands.contains(&egui::ViewportCommand::Close), "Enter ran Try again, and it closed");
     assert!(std::fs::read_to_string(&note).expect("read").ends_with("meu texto"));
 }
 
@@ -3699,7 +3710,6 @@ fn the_link_popup_does_not_take_the_held_dialogs_enter() {
     harness.key_press(egui::Key::Enter);
     harness.run();
     let app = harness.state().as_ref().expect("built");
-    assert!(app.vault.completion.is_none());
     assert!(app.vault.buffer.ends_with("[[Ou"), "a link was accepted into the note: {:?}", app.vault.buffer);
 }
 

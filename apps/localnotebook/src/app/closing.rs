@@ -57,10 +57,30 @@ pub(crate) enum Held {
 }
 
 impl LocalApp {
-    /// Puts `held` on screen, with the keyboard going to its safe button on the next draw.
+    /// Puts `held` on screen, with the keyboard going to its safe button on the next draw. What
+    /// would take the dialog's keys from the whole window closes: the palette (it reads `Enter` and
+    /// the arrows wherever the focus is; it is not drawn while a dialog is up) and the editor's
+    /// `[[`/`/` popups (which also leave the keys alone while another widget has the focus).
     pub(super) fn set_held(&mut self, held: Held) {
         self.held = Some(held);
         self.held_focused = false;
+        self.palette.close();
+        self.vault.completion = None;
+        self.vault.slash = None;
+    }
+
+    /// The dialog goes and the window stays: the keyboard goes back where it was before the dialog,
+    /// on the next frame (see `show`).
+    fn dismiss(&mut self) {
+        self.held = None;
+        self.refocus = self.held_return.take();
+    }
+
+    /// The dialog goes and something else follows (the window closes, another vault opens, another
+    /// dialog): nothing to give the keyboard back to.
+    fn leave(&mut self) {
+        self.held = None;
+        self.held_return = None;
     }
 
     /// A close request: write what is pending; hold the close when that failed or when the text went
@@ -145,9 +165,13 @@ impl LocalApp {
         }
     }
 
-    /// Gives the keyboard to `button` the first time the dialog is drawn: the note behind loses it.
-    fn take_focus(&mut self, button: &egui::Response) {
+    /// Gives the keyboard to `button` the first time the dialog is drawn: the note behind loses it,
+    /// and gets it back when the dialog is dismissed.
+    fn take_focus(&mut self, ui: &egui::Ui, button: &egui::Response) {
         if !self.held_focused {
+            if self.held_return.is_none() {
+                self.held_return = ui.memory(|memory| memory.focused());
+            }
             button.request_focus();
             self.held_focused = true;
         }
@@ -181,7 +205,7 @@ impl LocalApp {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 let again = ui.button(tl!("Try again"));
-                self.take_focus(&again);
+                self.take_focus(ui, &again);
                 retry = again.clicked();
                 copy = ui.button(tl!("Copy the whole note")).clicked();
                 discard = ui.button(give_up).clicked();
@@ -194,7 +218,7 @@ impl LocalApp {
             self.vault.message = Some(tl!("the whole note was copied to the clipboard").to_string());
         }
         if retry {
-            self.held = None;
+            self.leave();
             match then {
                 Pending::Close => match self.write_pending() {
                     Ok(Some(notice)) => self.set_held(Held::Moved { notice, after: After::Close }),
@@ -205,7 +229,7 @@ impl LocalApp {
                 Pending::OpenVault(path) => self.open_vault(path),
             }
         } else if discard {
-            self.held = None;
+            self.leave();
             match then {
                 Pending::Close => {
                     self.close_without_saving = true;
@@ -217,7 +241,7 @@ impl LocalApp {
                 }
             }
         } else if cancel || escape || modal.backdrop_response.clicked() {
-            self.held = None;
+            self.dismiss();
         }
     }
 
@@ -235,23 +259,23 @@ impl LocalApp {
             ui.horizontal_wrapped(|ui| match after {
                 After::Close => {
                     let button = ui.button(tl!("Close"));
-                    self.take_focus(&button);
+                    self.take_focus(ui, &button);
                     close = button.clicked();
                     stay = ui.button(tl!("Stay open")).clicked();
                 }
                 After::Nothing => {
                     let button = ui.button(tl!("OK"));
-                    self.take_focus(&button);
+                    self.take_focus(ui, &button);
                     stay = button.clicked();
                 }
             });
         });
         name_the_dialog(&modal.response, &notice.title);
         if close {
-            self.held = None;
+            self.leave();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         } else if stay || escape || modal.backdrop_response.clicked() {
-            self.held = None;
+            self.dismiss();
         }
     }
 }
