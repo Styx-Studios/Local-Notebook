@@ -2355,12 +2355,16 @@ fn shell(theme: craft_icons::ThemeMode) -> Shell {
 
 /// [`shell`] at another size, for the tests that hold the window to its minimum.
 fn shell_sized(theme: craft_icons::ThemeMode, width: f32, height: f32) -> Shell {
+    shell_with(crate::prefs::Prefs { theme, ..Default::default() }, width, height)
+}
+
+/// [`shell`] over the given settings.
+fn shell_with(prefs: crate::prefs::Prefs, width: f32, height: f32) -> Shell {
     let mut harness = Harness::builder().with_size(egui::vec2(width, height)).build_ui_state(
         move |ui, app: &mut Option<crate::app::LocalApp>| {
             let app = app.get_or_insert_with(|| {
                 crate::app::install_styles(ui.ctx());
-                let prefs = crate::prefs::Prefs { theme, ..Default::default() };
-                crate::app::LocalApp::for_test(ui.ctx(), prefs)
+                crate::app::LocalApp::for_test(ui.ctx(), prefs.clone())
             });
             app.run_logic(ui.ctx());
             app.show(ui);
@@ -2899,4 +2903,198 @@ fn tab_reaches_every_control() {
     }
 
     assert!(problems.is_empty(), "Tab does not reach: {problems:#?}");
+}
+
+// ---- Nothing typed is lost: closing, the autosave without input, switching vaults ------------------
+
+/// The whole window over a vault with `note` open in `view`, without the update check at start (its
+/// spinner would ask for frames of its own and hide the one the autosave asks for).
+fn quiet_shell_on(vault: &Scratch, note: &str, view: crate::vault_state::ViewMode) -> Shell {
+    let prefs = crate::prefs::Prefs { check_updates_at_startup: false, ..Default::default() };
+    let mut harness = shell_with(prefs, 1100.0, 700.0);
+    open_the_vault(&mut harness, vault);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.open_note(&vault.0.join(note));
+        app.vault.view = view;
+    }
+    harness.run();
+    harness
+}
+
+/// What the OS does when the user clicks the window's X (or Alt+F4, or the app's own Exit, which egui
+/// turns into the same event): the next frame sees a close request.
+fn request_close(harness: &mut Shell) {
+    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    harness.step();
+}
+
+/// The commands the last frame sent to the window.
+fn window_commands(harness: &Shell) -> Vec<egui::ViewportCommand> {
+    harness.output().viewport_output.get(&egui::ViewportId::ROOT).map(|output| output.commands.clone()).unwrap_or_default()
+}
+
+/// The text typed a moment before closing - well inside the autosave's pause - reaches the note: the
+/// window writes what is pending before it lets the close happen.
+#[test]
+fn closing_the_window_right_after_typing_writes_the_text() {
+    let scratch = Scratch::new("close-writes", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\ntexto digitado agora");
+        app.vault.touch();
+    }
+    harness.step();
+
+    request_close(&mut harness);
+
+    assert_eq!(std::fs::read_to_string(scratch.0.join("Nota.md")).expect("read"), "# Nota\n\ntexto digitado agora");
+    assert!(!window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "a close that saved is not held");
+}
+
+/// The save at closing fails (the note's file became a folder: the same error a read-only note or a full
+/// disk gives): the window does not close with the text in it. It stays open, says why, and lets the
+/// person try again, copy the text, or close anyway.
+#[test]
+fn a_close_that_cannot_save_is_held_and_offers_a_way_out() {
+    let scratch = Scratch::new("close-held", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\ntexto que não pode sumir");
+        app.vault.touch();
+    }
+    harness.step();
+    std::fs::remove_file(&note).expect("remove");
+    std::fs::create_dir(&note).expect("a folder where the note was");
+
+    request_close(&mut harness);
+
+    assert!(window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "the close is held");
+    harness.run();
+    let app = harness.state().as_ref().expect("built");
+    assert!(app.vault.dirty && app.vault.buffer.ends_with("texto que não pode sumir"), "the text is still in the editor");
+    harness.get_by_label_contains("could not be saved");
+    harness.get_by_label("Copy the text");
+
+    // The folder goes away: "Try again" writes the note and closes.
+    std::fs::remove_dir(&note).expect("remove the folder");
+    harness.get_by_label("Try again").click();
+    harness.step();
+    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close), "a retry that saved closes the window");
+    request_close(&mut harness);
+    assert!(!window_commands(&harness).contains(&egui::ViewportCommand::CancelClose));
+    assert_eq!(std::fs::read_to_string(&note).expect("the note is back"), "# Nota\n\ntexto que não pode sumir");
+}
+
+/// "Close without saving" is the person's own choice: the window closes, and the note is left as it was.
+#[test]
+fn close_without_saving_closes_and_leaves_the_note_alone() {
+    let scratch = Scratch::new("close-discard", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nrascunho");
+        app.vault.touch();
+    }
+    harness.step();
+    std::fs::remove_file(&note).expect("remove");
+    std::fs::create_dir(&note).expect("a folder where the note was");
+    request_close(&mut harness);
+    harness.run();
+
+    harness.get_by_label("Close without saving").click();
+    harness.step();
+    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close), "the button closes the window");
+    request_close(&mut harness);
+    assert!(!window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "and the close is not held again");
+    assert!(note.is_dir(), "nothing was written over what is on disk");
+}
+
+/// A task ticked in the reading view is an edit with no keystroke after it: the window asks for a frame
+/// when the autosave is due, so the tick reaches the disk without the mouse moving again.
+#[test]
+fn a_task_ticked_in_the_reading_view_is_saved_without_more_input() {
+    let scratch = Scratch::new("tick-saves", &[("Hoje.md", "# Hoje\n\n- [ ] aspirar\n"), ("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Hoje.md", crate::vault_state::ViewMode::Read);
+    harness.get_by_role(egui::accesskit::Role::CheckBox).click();
+    harness.run();
+    assert!(harness.state().as_ref().expect("built").vault.dirty, "the click marks the note edited");
+
+    let delay = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(delay <= crate::vault_state::AUTOSAVE_AFTER, "the window waits for input instead of the autosave: next frame in {delay:?}");
+
+    std::thread::sleep(crate::vault_state::AUTOSAVE_AFTER + std::time::Duration::from_millis(50));
+    harness.step();
+    assert_eq!(std::fs::read_to_string(scratch.0.join("Hoje.md")).expect("read"), "# Hoje\n\n- [x] aspirar\n");
+    let idle = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(idle > std::time::Duration::from_secs(5), "nothing pending, and the window still asks for frames: {idle:?}");
+}
+
+/// Long matching lines are cut inside the search panel: the box, the note's name and its count stay
+/// in the panel instead of being pushed under the note.
+#[test]
+fn long_search_results_stay_inside_the_search_panel() {
+    let long = "lactato ".repeat(80);
+    let long_name = format!("Nota de nome comprido {}", "muito ".repeat(30));
+    let scratch = Scratch::new(
+        "search-long",
+        &[("Sepse.md", &format!("# Sepse\n\n{long}\n")), (&format!("Pasta comprida {}/{long_name}.md", "x".repeat(60)), &format!("{long}\n"))],
+    );
+    for width in [1200.0f32, 1840.0] {
+        let mut state = VaultState::default();
+        state.open(scratch.0.clone()).expect("open the vault");
+        state.search.open = true;
+        state.search.query = "lactato".to_string();
+        state.run_search_now();
+
+        let panel = Rc::new(Cell::new(egui::Rect::NOTHING));
+        let sink = panel.clone();
+        let mut harness = Harness::builder().with_size(egui::vec2(width, 800.0)).build_ui_state(
+            move |ui, state: &mut VaultState| {
+                // As `app.rs::page` draws it.
+                let ceiling = (ui.available_width() * 0.5).clamp(160.0, 520.0);
+                let drawn = egui::Panel::right("search").resizable(true).default_size(320.0).max_size(ceiling).show(ui, |ui| {
+                    let _ = panels::search(ui, state);
+                });
+                sink.set(drawn.response.rect);
+            },
+            state,
+        );
+        harness.run_steps(4);
+        shot(&mut harness, &format!("ui-search-long-{}", width as u32));
+
+        let panel = panel.get();
+        let inside = |what: &str, rect: egui::Rect| {
+            assert!(
+                rect.left() >= panel.left() - 1.0 && rect.right() <= panel.right() + 1.0,
+                "{what} leaves the {:.0} px panel at {width:.0}: {rect:?} in {panel:?}",
+                panel.width()
+            );
+        };
+        inside("the search box", harness.get_by_role(egui::accesskit::Role::TextInput).rect());
+        inside("the note's name", harness.get_by_label("Sepse").rect());
+        inside("the summary", harness.get_by_label_contains("matching lines").rect());
+        // The long note's name and its folder's path.
+        for node in harness.get_all_by_label_contains("Nota de nome comprido") {
+            inside("the long note's name or path", node.rect());
+        }
+        for line in harness.get_all_by_label_contains("lactato lactato") {
+            inside("a matching line", line.rect());
+        }
+    }
+}
+
+/// Opening another vault (or the same one again) with unsaved text writes that text to its note first.
+#[test]
+fn opening_another_vault_writes_the_unsaved_text_first() {
+    let first = Scratch::new("switch-first", &[("Nota.md", "# Nota\n")]);
+    let second = Scratch::new("switch-second", &[("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&first, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nantes de trocar");
+        app.vault.touch();
+        app.open_vault_for_test(second.0.clone());
+    }
+    harness.run();
+    assert_eq!(std::fs::read_to_string(first.0.join("Nota.md")).expect("read"), "# Nota\n\nantes de trocar");
 }

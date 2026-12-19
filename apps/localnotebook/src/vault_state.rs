@@ -1445,6 +1445,44 @@ mod tests {
         assert!(state.message.is_some());
     }
 
+    /// Opening another vault with unsaved text writes it to its note first.
+    #[test]
+    fn opening_another_vault_saves_the_open_note_first() {
+        let first = Scratch::new("switch-a", &[("Nota.md", "antes")]);
+        let second = Scratch::new("switch-b", &[("Outra.md", "b")]);
+        let mut state = opened(&first);
+        state.open_note(&first.0.join("Nota.md"));
+        state.buffer = "editado".to_string();
+        state.touch();
+
+        state.open(second.0.clone()).expect("open the second vault");
+
+        assert_eq!(std::fs::read_to_string(first.0.join("Nota.md")).expect("read"), "editado");
+        assert_eq!(state.root.as_deref(), Some(second.0.as_path()));
+    }
+
+    /// The open note cannot be saved: the vault is not switched, so its text is not thrown away.
+    #[test]
+    fn a_vault_is_not_left_while_its_open_note_cannot_be_saved() {
+        let first = Scratch::new("switch-stuck-a", &[("Nota.md", "antes")]);
+        let second = Scratch::new("switch-stuck-b", &[("Outra.md", "b")]);
+        let mut state = opened(&first);
+        let note = first.0.join("Nota.md");
+        state.open_note(&note);
+        state.buffer = "editado".to_string();
+        state.touch();
+        std::fs::remove_file(&note).expect("remove");
+        std::fs::create_dir(&note).expect("a folder where the note was");
+
+        let result = state.open(second.0.clone());
+
+        assert!(result.is_err(), "the switch went through and dropped the text");
+        assert_eq!(state.root.as_deref(), Some(first.0.as_path()));
+        assert_eq!(state.active.as_deref(), Some(note.as_path()));
+        assert!(state.dirty);
+        assert_eq!(state.buffer, "editado");
+    }
+
     #[test]
     fn a_new_note_starts_with_its_title_and_opens() {
         let scratch = Scratch::new("create", &[]);
