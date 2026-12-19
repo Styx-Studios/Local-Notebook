@@ -171,7 +171,7 @@ impl LocalApp {
                 tl!("Discard the changes and open the vault"),
             ),
         };
-        let modal = egui::Modal::new(egui::Id::new(DIALOG)).show(ui.ctx(), |ui| {
+        let modal = egui::Modal::new(egui::Id::unique(DIALOG)).show(ui.ctx(), |ui| {
             ui.set_max_width(420.0);
             ui.label(egui::RichText::new(title).strong().size(16.0));
             ui.add_space(6.0);
@@ -226,7 +226,7 @@ impl LocalApp {
     /// either way: the next close goes straight through.
     fn moved_dialog(&mut self, ui: &mut egui::Ui, notice: &Notice, after: After, escape: bool) {
         let (mut close, mut stay) = (false, false);
-        let modal = egui::Modal::new(egui::Id::new(DIALOG)).show(ui.ctx(), |ui| {
+        let modal = egui::Modal::new(egui::Id::unique(DIALOG)).show(ui.ctx(), |ui| {
             ui.set_max_width(420.0);
             ui.label(egui::RichText::new(&notice.title).strong().size(16.0));
             ui.add_space(6.0);
@@ -258,7 +258,7 @@ impl LocalApp {
 
 /// The dialog's title is its name for a screen reader (the modal itself has no title bar).
 fn name_the_dialog(response: &egui::Response, title: &str) {
-    response.ctx.accesskit_node_builder(egui::Id::new(DIALOG), |node| node.set_label(title));
+    response.ctx.accesskit_node_builder(egui::Id::unique(DIALOG), |node| node.set_label(title));
 }
 
 /// The modal's id: its area, and the dialog node a screen reader announces.
