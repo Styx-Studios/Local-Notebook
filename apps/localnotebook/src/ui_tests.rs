@@ -2688,6 +2688,7 @@ fn every_window_fits_the_narrowest_window() {
         ("flashcards", WindowForTest::Flashcards, "Cards per section"),
         ("palette", WindowForTest::Palette, ""),
         ("update", WindowForTest::Update, "DOWNLOAD"),
+        ("close held", WindowForTest::CloseHeld, "Close without saving"),
     ];
     for (name, window, anchor) in windows {
         for theme in [ThemeMode::Dark, ThemeMode::Light] {
@@ -2825,6 +2826,7 @@ fn tab_reaches_every_control() {
         ("flashcards", WindowForTest::Flashcards),
         ("palette", WindowForTest::Palette),
         ("update", WindowForTest::Update),
+        ("close held", WindowForTest::CloseHeld),
     ] {
         shells.push((name, true, window(which)));
     }
@@ -3010,6 +3012,22 @@ fn close_without_saving_closes_and_leaves_the_note_alone() {
     assert!(note.is_dir(), "nothing was written over what is on disk");
 }
 
+/// `Esc` on the held close's dialog keeps the window open: the dialog goes, nothing else happens.
+#[test]
+fn escape_dismisses_the_held_close_and_keeps_the_window() {
+    let scratch = Scratch::new("close-escape", &[("Nota.md", "# Nota\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Read);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.open_window_for_test(crate::app::WindowForTest::CloseHeld);
+    }
+    harness.run();
+    harness.get_by_label("Close without saving");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.query_by_label("Close without saving").is_none(), "Esc closes the dialog");
+    assert!(!window_commands(&harness).contains(&egui::ViewportCommand::Close), "and does not close the window");
+}
+
 /// A task ticked in the reading view is an edit with no keystroke after it: the window asks for a frame
 /// when the autosave is due, so the tick reaches the disk without the mouse moving again.
 #[test]
@@ -3026,6 +3044,8 @@ fn a_task_ticked_in_the_reading_view_is_saved_without_more_input() {
     std::thread::sleep(crate::vault_state::AUTOSAVE_AFTER + std::time::Duration::from_millis(50));
     harness.step();
     assert_eq!(std::fs::read_to_string(scratch.0.join("Hoje.md")).expect("read"), "# Hoje\n\n- [x] aspirar\n");
+    // The write wakes one frame to show "saved"; after it the window rests.
+    harness.run();
     let idle = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     assert!(idle > std::time::Duration::from_secs(5), "nothing pending, and the window still asks for frames: {idle:?}");
 }

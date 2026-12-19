@@ -59,6 +59,7 @@ pub(crate) enum WindowForTest {
     Flashcards,
     Palette,
     Update,
+    CloseHeld,
 }
 
 /// The dev-only window capture (`LOCALNOTEBOOK_QA_SHOT="<png>" LOCALNOTEBOOK_QA_VAULT="<folder>"
@@ -122,6 +123,12 @@ pub struct LocalApp {
     pub(crate) control: Option<crate::automation::control::Control>,
     /// The automation roots given with `--control` (none: nothing is confined).
     pub(crate) roots: Option<craft_mcp::automation::Roots>,
+    /// The window was asked to close and the open note's text could not be written: the close is
+    /// held, and a dialog says why (this) until the person tries again, copies the text or closes
+    /// without saving.
+    close_held: Option<String>,
+    /// The person chose "Close without saving": the next close goes through without writing.
+    close_without_saving: bool,
 }
 
 impl LocalApp {
@@ -191,6 +198,7 @@ impl LocalApp {
             WindowForTest::Flashcards => self.start_flashcards(),
             WindowForTest::Palette => self.palette.open(),
             WindowForTest::Update => self.offer_update_for_test(),
+            WindowForTest::CloseHeld => self.close_held = Some("could not save the note: the reason".to_string()),
         }
     }
 
@@ -260,6 +268,8 @@ impl LocalApp {
             }),
             control: None,
             roots: None,
+            close_held: None,
+            close_without_saving: false,
         };
 
         // `LOCALNOTEBOOK_QA_VAULT` opens a vault before the first frame - the capture has no hands to
@@ -1426,6 +1436,102 @@ impl LocalApp {
         }
     }
 
+    /// The window was asked to close: the window's X, `Alt+F4`, File > Exit and the palette's Exit (both
+    /// send egui's `Close`, which comes back as this same request), an agent's `file.exit`, the updater
+    /// closing to install, the desktop's own close. What is pending is written first, whatever the
+    /// autosave's pause still had to wait; when the note cannot be written the close is held and the
+    /// dialog of [`Self::close_held_dialog`] says why.
+    fn on_close_request(&mut self, ctx: &egui::Context) {
+        self.remember();
+        if self.close_without_saving {
+            return;
+        }
+        if let Err(reason) = self.write_pending() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_held = Some(reason);
+        }
+    }
+
+    /// Writes what the window holds that the disk does not have yet: the open note's text (by the
+    /// same rules as any save: another program's edit becomes a conflict copy, a note deleted outside
+    /// is written back) and the review schedule. Returns why the note could not be written.
+    fn write_pending(&mut self) -> Result<(), String> {
+        if self.vault.srs_dirty {
+            // A schedule that cannot be written has already said so in the status line; it holds no
+            // typed text, so it does not hold the window.
+            self.vault.save_srs();
+        }
+        if !self.vault.dirty {
+            return Ok(());
+        }
+        match self.vault.save() {
+            Ok(_) => {
+                self.note_own_write();
+                Ok(())
+            }
+            Err(error) => {
+                let reason = format!("{}: {error}", tl!("could not save the note"));
+                self.vault.message = Some(reason.clone());
+                Err(reason)
+            }
+        }
+    }
+
+    /// The dialog of a held close: why the note could not be written, and the ways out - try again
+    /// (and close if it works), copy the text to the clipboard, or close without saving. Its X and
+    /// `Esc` keep the window open with the text in the editor.
+    fn close_held_dialog(&mut self, ui: &mut egui::Ui) {
+        let Some(reason) = self.close_held.clone() else { return };
+        let mut open = true;
+        let (mut retry, mut copy, mut discard) = (false, false, false);
+        egui::Window::new(tl!("The note could not be saved"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(420.0);
+                ui.label(tl!("The window stayed open so your text is not lost. Try again, copy the text somewhere safe, or close without saving."));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&reason).small().weak());
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    retry = ui.button(tl!("Try again")).clicked();
+                    copy = ui.button(tl!("Copy the text")).clicked();
+                    discard = ui.button(tl!("Close without saving")).clicked();
+                });
+            });
+        let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+        if copy {
+            ui.ctx().copy_text(self.vault.buffer.clone());
+            self.vault.message = Some(tl!("the note's text was copied to the clipboard").to_string());
+        }
+        if retry {
+            match self.write_pending() {
+                Ok(()) => {
+                    self.close_held = None;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(reason) => self.close_held = Some(reason),
+            }
+        } else if discard {
+            self.close_held = None;
+            self.close_without_saving = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if !open || escape {
+            self.close_held = None;
+        }
+    }
+
+    /// Asks for a frame when the autosave is due: egui draws only on input, and an edit with no
+    /// keystroke after it would otherwise wait on disk for the next mouse move. Nothing is asked
+    /// while nothing is pending.
+    fn schedule_autosave(&self, ctx: &egui::Context) {
+        if let Some(after) = self.vault.autosave_due_in() {
+            ctx.request_repaint_after(after);
+        }
+    }
+
     /// What to do about a change another program made in the vault.
     ///
     /// If the open note is dirty, the text the user is typing is not replaced here, and the window
@@ -1739,6 +1845,12 @@ impl LocalApp {
         // wake the window, or the welcome page would stay on screen until the mouse moves.
         let mut wake = false;
 
+        // Closing writes what is pending before anything else of this frame runs.
+        if ctx.input(|input| input.viewport().close_requested()) {
+            self.on_close_request(ctx);
+            wake = true;
+        }
+
         if std::mem::take(&mut self.restore_pending)
             && let Some(path) = self.prefs.last_vault.clone()
         {
@@ -1901,6 +2013,7 @@ impl LocalApp {
             self.remember();
         }
         self.qa_capture(ctx);
+        self.schedule_autosave(ctx);
         if wake {
             ctx.request_repaint();
         }
@@ -1939,6 +2052,7 @@ impl LocalApp {
         self.calendar(ui);
         self.help(ui);
         self.palette(ui.ctx());
+        self.close_held_dialog(ui);
 
         // The update prompt and its progress, drawn last so it sits above the window's content.
         match self.updater.show(ui.ctx()) {
@@ -1949,6 +2063,9 @@ impl LocalApp {
             // The update is installed: close through the normal path, and the helper restarts us.
             Action::Close => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
         }
+        // The page and the windows above may have edited the note in this frame (a task ticked in the
+        // reading view, the chat's insert): the autosave's frame is asked for after them.
+        self.schedule_autosave(ui.ctx());
     }
 }
 

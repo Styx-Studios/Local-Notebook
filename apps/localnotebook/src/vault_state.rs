@@ -288,7 +288,19 @@ pub struct SearchHit {
 
 impl VaultState {
     /// Opens `root` as a vault: scans the tree, reads every note and builds the index.
+    ///
+    /// The open note's unsaved text is written first (and the schedule, if it is waiting). When the
+    /// note cannot be written the vault is not switched: the error comes back and the text stays in
+    /// the editor, as it does when another note is clicked.
     pub fn open(&mut self, root: PathBuf) -> io::Result<()> {
+        if self.dirty
+            && let Err(error) = self.save()
+        {
+            return Err(io::Error::new(error.kind(), format!("{}: {error}", crate::i18n::tr("could not save the note that was open"))));
+        }
+        if self.srs_dirty {
+            self.save_srs();
+        }
         self.root = Some(root);
         self.active = None;
         self.buffer.clear();
@@ -693,6 +705,17 @@ impl VaultState {
             }
             Err(error) => self.message = Some(format!("{}: {error}", path.display())),
         }
+    }
+
+    /// How long until the autosave is due, while there is unsaved text; `None` when there is
+    /// nothing to write. egui draws a frame only on input, and the autosave runs inside a frame: the
+    /// window asks for one at this moment, so an edit with no keystroke after it (a task ticked in
+    /// the reading view, the chat's insert) still reaches the disk.
+    pub fn autosave_due_in(&self) -> Option<Duration> {
+        if !self.dirty {
+            return None;
+        }
+        self.last_edit.map(|at| AUTOSAVE_AFTER.saturating_sub(at.elapsed()))
     }
 
     /// Writes the open note when the last keystroke is old enough. Returns whether it wrote.
@@ -1652,6 +1675,25 @@ mod tests {
         assert!(state.autosave(), "the first try is due");
         assert!(state.dirty);
         assert!(!state.autosave(), "the second try came right away");
+    }
+
+    /// The autosave's deadline: none with nothing to write, the pause after an edit, then due at once.
+    #[test]
+    fn the_autosave_says_when_it_is_due_and_only_with_unsaved_text() {
+        let scratch = Scratch::new("autosave-due", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        assert_eq!(state.autosave_due_in(), None, "nothing to write, no frame to ask for");
+
+        state.buffer = "meu texto".to_string();
+        state.touch();
+        let due = state.autosave_due_in().expect("unsaved text has a deadline");
+        assert!(due <= AUTOSAVE_AFTER && due > AUTOSAVE_AFTER / 2, "{due:?}");
+
+        state.last_edit = Instant::now().checked_sub(AUTOSAVE_AFTER * 2);
+        assert_eq!(state.autosave_due_in(), Some(Duration::ZERO), "overdue: now");
+        assert!(state.autosave());
+        assert_eq!(state.autosave_due_in(), None, "written: nothing left to wait for");
     }
 
     /// The rename saves the note first; when that save had to write the text back (the note was

@@ -398,3 +398,9 @@
 	Details	詳細
 	No AI connection yet.	AI 接続がまだありません。
 	Set up the connection	接続を設定
+	The note could not be saved	ノートを保存できませんでした
+	The window stayed open so your text is not lost. Try again, copy the text somewhere safe, or close without saving.	テキストが失われないよう、ウィンドウは開いたままです。もう一度試すか、テキストを安全な場所にコピーするか、保存せずに閉じてください。
+	Try again	もう一度試す
+	Copy the text	テキストをコピー
+	Close without saving	保存せずに閉じる
+	the note's text was copied to the clipboard	ノートのテキストをクリップボードにコピーしました
