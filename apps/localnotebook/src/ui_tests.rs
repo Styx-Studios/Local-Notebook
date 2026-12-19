@@ -3131,9 +3131,9 @@ fn a_close_held_while_minimized_brings_the_window_back() {
     assert!(commands.contains(&egui::ViewportCommand::Focus), "{commands:?}");
 }
 
-/// `Esc` meant for the search box (clearing it) is not taken by the held close's dialog as well.
+/// The held dialog is modal: its `Esc` is its own. The search box behind it keeps its text.
 #[test]
-fn escape_for_the_search_box_leaves_the_held_close_alone() {
+fn escape_with_the_held_dialog_open_is_the_dialogs_own() {
     let scratch = Scratch::new("close-escape-search", &[("Nota.md", "# Nota\n")]);
     let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Read);
     if let Some(app) = harness.state_mut().as_mut() {
@@ -3144,8 +3144,305 @@ fn escape_for_the_search_box_leaves_the_held_close_alone() {
     harness.run();
     harness.key_press(egui::Key::Escape);
     harness.run();
-    assert!(harness.state().as_ref().expect("built").vault.search.query.is_empty(), "Esc cleared the box");
-    harness.get_by_label("Close without saving");
+    assert!(harness.query_by_label("Close without saving").is_none(), "Esc dismissed the dialog");
+    let app = harness.state().as_ref().expect("built");
+    assert_eq!(app.vault.search.query, "nota", "the search behind the dialog did not see the key");
+    assert!(app.vault.search.open);
+}
+
+/// With the search panel open, `Esc` closes the `[[` popup of the editor (as before the held dialog
+/// existed): the search does not take the key first.
+#[test]
+fn escape_closes_the_link_popup_while_the_search_is_open() {
+    let scratch = Scratch::new("escape-popup-search", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.search.open = true;
+    }
+    harness.run();
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    harness.run();
+    harness.key_press(egui::Key::End);
+    harness.event(egui::Event::Text("\n[[Ou".to_string()));
+    harness.run();
+    assert!(harness.state().as_ref().expect("built").vault.completion.is_some(), "the popup is open");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    let app = harness.state().as_ref().expect("built");
+    assert!(app.vault.completion.is_none(), "Esc closes the popup");
+}
+
+/// The held dialog takes the keyboard from the note: the safe button has the focus, `Tab` walks the
+/// dialog's buttons (and does not indent the note), `Enter` runs the focused one, `Esc` dismisses.
+#[test]
+fn the_held_dialog_takes_the_keyboard_from_the_note() {
+    let scratch = Scratch::new("close-keys", &[("Nota.md", "# Nota\nabc"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    harness.run();
+    harness.event(egui::Event::Text("d".to_string()));
+    harness.run();
+    std::fs::remove_file(&note).expect("remove");
+    std::fs::create_dir(&note).expect("a folder where the note was");
+    request_close(&mut harness);
+    harness.run();
+    let buffer = harness.state().as_ref().expect("built").vault.buffer.clone();
+
+    assert!(harness.get_by_label("Try again").is_focused(), "the safe button has the focus");
+    let mut reached = Vec::new();
+    for _ in 0..4 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let focused: Vec<String> = harness
+            .root()
+            .children_recursive()
+            .filter(|node| node.is_focused())
+            .filter_map(|node| node.accesskit_node().label())
+            .map(|label| label.to_string())
+            .collect();
+        reached.extend(focused);
+    }
+    for button in ["Copy the whole note", "Close without saving", "Cancel", "Try again"] {
+        assert!(reached.iter().any(|label| label == button), "Tab never reached {button}: {reached:?}");
+    }
+    assert_eq!(harness.state().as_ref().expect("built").vault.buffer, buffer, "Tab reached the note");
+
+    // Focus back on "Copy the whole note" and Enter runs it.
+    while !harness.get_by_label("Copy the whole note").is_focused() {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let app = harness.state().as_ref().expect("built");
+    assert_eq!(app.vault.message.as_deref(), Some("the whole note was copied to the clipboard"));
+    assert_eq!(app.vault.buffer, buffer, "Enter reached the note");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.query_by_label("Try again").is_none(), "Esc dismissed the dialog");
+    assert_eq!(harness.state().as_ref().expect("built").vault.buffer, buffer);
+}
+
+/// The notice of a conflict at closing has "Close" focused: `Enter` closes, and the other program's
+/// text, now in the editor, is not touched by the key.
+#[test]
+fn enter_on_the_conflict_notice_closes_without_touching_the_other_programs_text() {
+    let scratch = Scratch::new("close-conflict-keys", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    harness.run();
+    harness.event(egui::Event::Text("meu".to_string()));
+    harness.run();
+    std::fs::write(&note, "# Nota\n\ndo celular").expect("outside edit");
+    request_close(&mut harness);
+    harness.run();
+
+    assert!(harness.get_by_label("Close").is_focused(), "Close has the focus");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let app = harness.state().as_ref().expect("built");
+    assert_eq!(app.vault.buffer, "# Nota\n\ndo celular", "the key reached the other program's text");
+    assert!(!app.vault.dirty);
+    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close) || harness.query_by_label("Stay open").is_none());
+    assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\ndo celular");
+}
+
+/// A keystroke, the close and another program's edit in the same frame: the close's save makes the
+/// conflict copy and holds. The other program's note stays byte for byte; the person's text, as it
+/// was before that frame, is in the copy - the key of the held frame is not applied anywhere.
+#[test]
+fn a_key_in_the_frame_of_a_held_conflict_reaches_neither_note() {
+    let scratch = Scratch::new("close-conflict-frame", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    harness.run();
+    harness.event(egui::Event::Text("meu".to_string()));
+    harness.run();
+    std::fs::write(&note, "# Nota\n\ndo celular").expect("outside edit");
+    harness.input_mut().events.push(egui::Event::Text("XYZ".to_string()));
+    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    harness.step();
+    harness.run();
+
+    assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\ndo celular", "the other program's note changed");
+    let copies: Vec<PathBuf> = std::fs::read_dir(&scratch.0)
+        .expect("list")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("Nota (conflict ")))
+        .collect();
+    assert_eq!(copies.len(), 1, "one conflict copy");
+    let copy = std::fs::read_to_string(&copies[0]).expect("read");
+    assert!(copy.contains("meu") && !copy.contains("XYZ"), "the copy holds the text before the held frame: {copy:?}");
+    let app = harness.state().as_ref().expect("built");
+    assert_eq!(app.vault.buffer, "# Nota\n\ndo celular");
+    assert!(!app.vault.dirty, "nothing left to write over the other program's note");
+}
+
+/// With the held dialog open, text and clicks do not reach the note behind it.
+#[test]
+fn nothing_reaches_the_note_behind_the_held_dialog() {
+    let scratch = Scratch::new("close-behind", &[("Hoje.md", "# Hoje\n\n- [ ] aspirar\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Hoje.md", crate::vault_state::ViewMode::Split);
+    harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    harness.run();
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.open_window_for_test(crate::app::WindowForTest::CloseHeld);
+    }
+    harness.run();
+    harness.event(egui::Event::Text("zzz".to_string()));
+    harness.run();
+    harness.get_by_role(egui::accesskit::Role::CheckBox).click();
+    harness.run();
+    let app = harness.state().as_ref().expect("built");
+    assert_eq!(app.vault.buffer, "# Hoje\n\n- [ ] aspirar\n", "text or a click reached the note");
+    assert!(!app.vault.dirty);
+}
+
+/// "Discard the changes and open the vault": the vault switches, the text is gone from the editor and
+/// nothing is written into the vault that was left.
+#[test]
+fn discard_and_open_switches_the_vault_and_writes_nothing() {
+    let first = Scratch::new("switch-discard-a", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let second = Scratch::new("switch-discard-b", &[("Longe.md", "# Longe\n")]);
+    let note = first.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&first, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nrascunho");
+        app.vault.touch();
+    }
+    harness.step();
+    std::fs::remove_file(&note).expect("remove");
+    std::fs::create_dir(&note).expect("a folder where the note was");
+    let before: Vec<PathBuf> = std::fs::read_dir(&first.0).expect("list").filter_map(Result::ok).map(|entry| entry.path()).collect();
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.open_vault_for_test(second.0.clone());
+    }
+    harness.run();
+    harness.get_by_label("Discard the changes and open the vault").click();
+    harness.run();
+
+    let app = harness.state().as_ref().expect("built");
+    assert_eq!(app.vault.root.as_deref(), Some(second.0.as_path()));
+    assert!(!app.vault.dirty);
+    let after: Vec<PathBuf> = std::fs::read_dir(&first.0).expect("list").filter_map(Result::ok).map(|entry| entry.path()).collect();
+    assert_eq!(before.len(), after.len(), "something was written into the vault left behind: {after:?}");
+    assert!(note.is_dir());
+}
+
+/// The frame with logic only (a minimized window closed from the taskbar): the close is still looked
+/// at, held when the note cannot be written, and the text stays pending.
+#[test]
+fn a_logic_only_frame_holds_a_close_that_cannot_save() {
+    let scratch = Scratch::new("close-logic-only", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let note = scratch.0.join("Nota.md");
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\ntexto");
+        app.vault.touch();
+    }
+    harness.step();
+    std::fs::remove_file(&note).expect("remove");
+    std::fs::create_dir(&note).expect("a folder where the note was");
+
+    let ctx = harness.ctx.clone();
+    let mut input = egui::RawInput::default();
+    input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    let app = harness.state_mut().as_mut().expect("built");
+    let output = ctx.run_logic(&input, |ctx| app.run_logic(ctx));
+
+    let commands = output.viewport_commands.get(&egui::ViewportId::ROOT).cloned().unwrap_or_default();
+    assert!(commands.contains(&egui::ViewportCommand::CancelClose), "{commands:?}");
+    assert!(app.vault.dirty && app.vault.buffer.ends_with("texto"));
+}
+
+/// "Try again" that ends in a conflict copy, or in a note written back, leads to the notice.
+#[test]
+fn try_again_that_moves_the_text_leads_to_the_notice() {
+    for (tag, outside, expected) in [("conflict", Some("do celular"), ", beside it."), ("recreated", None, "written again")] {
+        let scratch = Scratch::new(&format!("retry-{tag}"), &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+        let note = scratch.0.join("Nota.md");
+        let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+        if let Some(app) = harness.state_mut().as_mut() {
+            app.vault.buffer.push_str("\nmeu texto");
+            app.vault.touch();
+        }
+        harness.step();
+        std::fs::remove_file(&note).expect("remove");
+        std::fs::create_dir(&note).expect("a folder where the note was");
+        request_close(&mut harness);
+        harness.run();
+
+        std::fs::remove_dir(&note).expect("remove the folder");
+        if let Some(text) = outside {
+            std::fs::write(&note, text).expect("outside write");
+        }
+        harness.get_by_label("Try again").click();
+        harness.run();
+        harness.get_by_label_contains(expected);
+        assert!(!window_commands(&harness).contains(&egui::ViewportCommand::Close), "{tag}: it closed before telling");
+    }
+}
+
+/// The notice's title fits what happened: a note written back was not saved "elsewhere".
+#[test]
+fn the_notice_of_a_note_written_back_has_a_title_that_says_so() {
+    let scratch = Scratch::new("close-recreated-title", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nmeu texto");
+        app.vault.touch();
+    }
+    harness.step();
+    std::fs::remove_file(scratch.0.join("Nota.md")).expect("outside delete");
+    request_close(&mut harness);
+    harness.run();
+    harness.get_by_label("The note was written again");
+    assert!(harness.query_by_label("Your text was saved elsewhere").is_none());
+}
+
+/// Switching vaults when the note's save makes a conflict copy: the vault switches, and a notice says
+/// where the text is - the copy's name and the vault it stayed in.
+#[test]
+fn switching_vaults_after_a_conflict_says_where_the_text_stayed() {
+    let first = Scratch::new("switch-conflict-a", &[("Nota.md", "# Nota\n"), ("Outra.md", "# Outra\n")]);
+    let second = Scratch::new("switch-conflict-b", &[("Longe.md", "# Longe\n")]);
+    let mut harness = quiet_shell_on(&first, "Nota.md", crate::vault_state::ViewMode::Edit);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.vault.buffer.push_str("\nmeu texto");
+        app.vault.touch();
+    }
+    harness.step();
+    std::fs::write(first.0.join("Nota.md"), "# Nota\n\ndo celular").expect("outside edit");
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.open_vault_for_test(second.0.clone());
+    }
+    harness.run();
+
+    assert_eq!(harness.state().as_ref().expect("built").vault.root.as_deref(), Some(second.0.as_path()));
+    let notice = harness.get_by_label_contains(", beside it.");
+    let text = notice.accesskit_node().label().or_else(|| notice.accesskit_node().value()).unwrap_or_default();
+    assert!(text.contains("Nota (conflict ") && text.contains(&first.0.display().to_string()), "{text}");
+    harness.get_by_label("OK").click();
+    harness.run();
+    assert!(harness.query_by_label("OK").is_none());
+}
+
+/// The dialog is a dialog to a screen reader: its role, and its title as its name.
+#[test]
+fn the_held_dialog_is_announced_as_a_dialog_with_its_title() {
+    let scratch = Scratch::new("close-a11y", &[("Nota.md", "# Nota\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Read);
+    if let Some(app) = harness.state_mut().as_mut() {
+        app.open_window_for_test(crate::app::WindowForTest::CloseHeld);
+    }
+    harness.run();
+    let dialog = harness.get_by_role(egui::accesskit::Role::Dialog);
+    assert_eq!(dialog.accesskit_node().label().as_deref(), Some("The note could not be saved"));
 }
 
 /// The held close's dialog is drawn in front of the palette and the update card.
