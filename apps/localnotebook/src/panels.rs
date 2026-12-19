@@ -96,23 +96,35 @@ pub fn search(ui: &mut egui::Ui, state: &mut VaultState) -> PanelAction {
     action
 }
 
-/// One note of the results: its name, then its matching lines.
+/// One note of the results: its name and how many lines match, its path, then its matching lines.
+///
+/// Every text here is cut to the panel's width (the whole of it shows on hover). In a horizontal row
+/// egui does not wrap a label, it extends it: a long matching line used to widen the results past
+/// the panel, and the panel's content slid out from under the note - the box, the names and the
+/// counts with it.
 fn show_hit(ui: &mut egui::Ui, hit: &SearchHit, state: &mut VaultState) -> Option<PanelAction> {
     let mut action = None;
     let expanded = state.search.expanded.contains(&hit.path);
     ui.horizontal(|ui| {
-        if ui.selectable_label(false, egui::RichText::new(&hit.name).strong()).clicked() {
-            action = Some(PanelAction::Open { path: hit.path.clone(), line: None });
-        }
-        ui.label(egui::RichText::new(hit.matches.len().to_string()).small().weak());
-        ui.label(egui::RichText::new(&hit.relative_path).small().weak());
+        let count = egui::RichText::new(hit.matches.len().to_string()).small().weak();
+        // Room kept for the count, so a long name is cut before it instead of pushing it out.
+        let reserved = 12.0 + 7.0 * hit.matches.len().to_string().len() as f32 + ui.spacing().item_spacing.x;
+        ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - reserved).max(40.0));
+            let name = egui::Button::selectable(false, egui::RichText::new(&hit.name).strong()).truncate();
+            if ui.add(name).clicked() {
+                action = Some(PanelAction::Open { path: hit.path.clone(), line: None });
+            }
+        });
+        ui.label(count);
     });
+    ui.add(egui::Label::new(egui::RichText::new(&hit.relative_path).small().weak()).truncate());
     let shown = if expanded { hit.matches.len() } else { hit.matches.len().min(VISIBLE_LINES) };
     for m in hit.matches.iter().take(shown) {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(m.line.to_string()).small().weak());
             let line = egui::RichText::new(&m.text).monospace().size(12.5);
-            if ui.add(egui::Label::new(line).sense(egui::Sense::click())).clicked() {
+            if ui.add(egui::Label::new(line).sense(egui::Sense::click()).truncate()).clicked() {
                 action = Some(PanelAction::Open { path: hit.path.clone(), line: Some(m.line) });
             }
         });
