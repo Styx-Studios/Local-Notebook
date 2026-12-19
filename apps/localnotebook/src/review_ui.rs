@@ -393,7 +393,7 @@ impl Review {
 
         egui::ScrollArea::vertical().id_salt("review-card").max_height(card_height).auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let source = ui.add(egui::Label::new(egui::RichText::new(&card.file).small().weak()).sense(egui::Sense::click()));
+                let source = ui.add(egui::Label::new(egui::RichText::new(&card.file).small().weak()).sense(egui::Sense::click()).truncate());
                 if source.on_hover_text(tl!("Open the note this card lives in")).clicked()
                     && let Some(note) = state.note_for_card(&card.file)
                 {
@@ -521,14 +521,15 @@ impl Review {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(tl!("Review statistics")).strong());
-            // Same rule as the session header: the numbers belong to a named deck.
-            ui.label(egui::RichText::new(self.deck.label(state)).small().weak());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::panels::close_x(ui, tl!("Close")).clicked() {
                     self.stats_open = false;
                 }
             });
         });
+        // Same rule as the session header: the numbers belong to a named deck. On a line of its own,
+        // cut to the panel: a deck named after a long note pushed the panel past the window.
+        ui.add(egui::Label::new(egui::RichText::new(self.deck.label(state)).small().weak()).truncate());
         ui.separator();
 
         egui::ScrollArea::vertical().id_salt("review-stats").auto_shrink([false, false]).show(ui, |ui| {
@@ -561,8 +562,13 @@ impl Review {
                         .map(|file| file.name.clone())
                         .unwrap_or_else(|| card.file.clone());
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(note).small().weak());
-                        ui.label(egui::RichText::new(plain(&card.q, 56)).small());
+                        // The note gets at most half of the row; the question takes the rest. Both
+                        // are cut to the panel, the whole text on hover.
+                        ui.scope(|ui| {
+                            ui.set_max_width(ui.available_width() * 0.5);
+                            ui.add(egui::Label::new(egui::RichText::new(note).small().weak()).truncate());
+                        });
+                        ui.add(egui::Label::new(egui::RichText::new(plain(&card.q, 56)).small()).truncate());
                     });
                 }
             }
@@ -599,9 +605,14 @@ impl Review {
                 let mut open: Option<std::path::PathBuf> = None;
                 for (file, count) in &report.top_files {
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Label::new(egui::RichText::new(file).small()).sense(egui::Sense::click())).clicked() {
-                            open = state.note_for_card(file).map(|note| note.path.clone());
-                        }
+                        // Room kept for the count, so a long path is cut before it instead of pushing it out.
+                        let reserved = 12.0 + 7.0 * count.to_string().len() as f32 + ui.spacing().item_spacing.x;
+                        ui.scope(|ui| {
+                            ui.set_max_width((ui.available_width() - reserved).max(40.0));
+                            if ui.add(egui::Label::new(egui::RichText::new(file).small()).sense(egui::Sense::click()).truncate()).clicked() {
+                                open = state.note_for_card(file).map(|note| note.path.clone());
+                            }
+                        });
                         ui.label(egui::RichText::new(count.to_string()).small().weak());
                     });
                 }

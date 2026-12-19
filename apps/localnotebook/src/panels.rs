@@ -112,7 +112,7 @@ fn show_hit(ui: &mut egui::Ui, hit: &SearchHit, state: &mut VaultState) -> Optio
         ui.scope(|ui| {
             ui.set_max_width((ui.available_width() - reserved).max(40.0));
             let name = egui::Button::selectable(false, egui::RichText::new(&hit.name).strong()).truncate();
-            if ui.add(name).clicked() {
+            if ui.add(name).on_hover_text(&hit.name).clicked() {
                 action = Some(PanelAction::Open { path: hit.path.clone(), line: None });
             }
         });
@@ -164,7 +164,9 @@ pub fn outline(ui: &mut egui::Ui, state: &mut VaultState) -> PanelAction {
             ui.horizontal(|ui| {
                 ui.add_space(indent);
                 let label = if heading.level == 1 { egui::RichText::new(&heading.text).strong() } else { egui::RichText::new(&heading.text) };
-                if ui.add(egui::Label::new(label).sense(egui::Sense::click())).clicked() {
+                // Cut to the panel's width, the whole heading on hover: an extended label in a row
+                // widens the panel past the window (the same defect the search results had).
+                if ui.add(egui::Label::new(label).sense(egui::Sense::click()).truncate()).clicked() {
                     action = PanelAction::GoToSection(heading.text.clone());
                 }
             });

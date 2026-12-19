@@ -49,7 +49,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut VaultState) -> SidebarAction {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(crate::i18n::trn(kept as u64, "{n} note", "{n} notes")).small().weak());
             if let Some(tag) = state.tag_filter.clone()
-                && ui.small_button(format!("#{tag} x")).on_hover_text(tl!("Clear the tag")).clicked()
+                && ui.add(egui::Button::new(format!("#{tag} x")).small().truncate()).on_hover_text(tl!("Clear the tag")).clicked()
             {
                 state.tag_filter = None;
             }
