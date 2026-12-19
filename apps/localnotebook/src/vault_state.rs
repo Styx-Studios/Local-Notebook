@@ -468,6 +468,19 @@ impl VaultState {
         self.touch();
     }
 
+    /// Gives up the open note's unsaved text (the person chose to): the editor goes back to the note
+    /// as this window last read or wrote it, and nothing is written.
+    pub fn discard_changes(&mut self) {
+        if let Some(text) = self.on_disk.clone() {
+            self.buffer = text;
+        }
+        self.dirty = false;
+        self.last_edit = None;
+        self.revision = self.revision.wrapping_add(1);
+        self.preview_cache = None;
+        self.outline_cache = None;
+    }
+
     /// Flips the `index`-th task checkbox of the open note (the reading view clicked it).
     pub fn toggle_task(&mut self, index: usize) -> bool {
         let Some(edit) = localnotebook_editor::toggle_task(&self.buffer, index) else { return false };
@@ -1675,6 +1688,23 @@ mod tests {
         assert!(state.autosave(), "the first try is due");
         assert!(state.dirty);
         assert!(!state.autosave(), "the second try came right away");
+    }
+
+    /// Discarding puts the note back as it was read and leaves the file alone.
+    #[test]
+    fn discarding_the_changes_restores_the_note_and_writes_nothing() {
+        let scratch = Scratch::new("discard", &[("Nota.md", "original")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        state.buffer = "rascunho".to_string();
+        state.touch();
+
+        state.discard_changes();
+
+        assert_eq!(state.buffer, "original");
+        assert!(!state.dirty);
+        assert_eq!(state.autosave_due_in(), None);
+        assert_eq!(std::fs::read_to_string(scratch.0.join("Nota.md")).expect("read"), "original");
     }
 
     /// The autosave's deadline: none with nothing to write, the pause after an edit, then due at once.

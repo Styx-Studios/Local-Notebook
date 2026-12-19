@@ -16,14 +16,18 @@ list what changed in each version.
 - **Search** (`Ctrl+Shift+F`): panel with `tag:`/`path:`/`file:`, `"phrases"`, `-exclusions` and `.*` mode, results
   per note (most relevant first) with the matching lines and their number, each cut to the panel's width; clicking
   opens the note at the line.
-- **Outline** (`Ctrl+Shift+O`): headings of the open note; clicking scrolls to the section.
+- **Outline** (`Ctrl+Shift+O`): headings of the open note, each cut to the panel's width (the whole heading on hover);
+  clicking scrolls to the section.
 - **Editor**: plain text with `Ctrl+B`/`I`/`E` (bold/italic/code), `Ctrl+Shift+E` (highlight), `Tab`/`Shift+Tab`,
   `Ctrl+Enter` (checkbox), list continues on Enter, 800 ms autosave and `Ctrl+S`; atomic writes (synced temporary
   file + rename), never half a file; a save that fails (full disk, read-only folder, file held by another program)
   is reported and leaves the note on disk untouched, with the text still unsaved in the editor. The autosave runs on
   time with no further input (a task ticked in the reading view is written too). Closing the window (X, `Alt+F4`,
-  File → Exit), switching notes and opening another vault write what is pending first; a close whose save fails is
-  held with a dialog that says why and offers Try again, Copy the text and Close without saving.
+  File → Exit, the taskbar), switching notes and opening another vault write what is pending first. A close or a vault
+  switch whose save fails is held with a dialog that says why and offers Try again, Copy the whole note and Close
+  without saving (or Discard the changes and open the vault); a close whose text went to a conflict copy, or wrote a
+  deleted note back, stops once to say where the text is. Ending the Windows session (sign out, shut down) is not
+  seen by the app: text typed in the autosave's last 800 ms can be lost there.
 - **Slash commands**: `/` at the start of a word (start of line or after a space, outside a code block) opens the
   list of what can be inserted — headings `h1`/`h2`/`h3`, `bold`, `italic`, `strike`, `highlight`, `inline`,
   `comment`, `list`, `numlist`, `task`, `table`, `code`, `quote`, `hr`, `wikilink`, `embed`, `link`, `image`,

@@ -399,8 +399,14 @@
 	No AI connection yet.	AI 接続がまだありません。
 	Set up the connection	接続を設定
 	The note could not be saved	ノートを保存できませんでした
-	The window stayed open so your text is not lost. Try again, copy the text somewhere safe, or close without saving.	テキストが失われないよう、ウィンドウは開いたままです。もう一度試すか、テキストを安全な場所にコピーするか、保存せずに閉じてください。
 	Try again	もう一度試す
-	Copy the text	テキストをコピー
 	Close without saving	保存せずに閉じる
-	the note's text was copied to the clipboard	ノートのテキストをクリップボードにコピーしました
+	The window stayed open so your text is not lost. Try again, copy the whole note somewhere safe, or close without saving.	テキストが失われないよう、ウィンドウは開いたままです。もう一度試すか、ノート全体を安全な場所にコピーするか、保存せずに閉じてください。
+	The other vault was not opened so your text is not lost. Try again, copy the whole note somewhere safe, or discard the changes and open the vault.	テキストが失われないよう、別の保管庫は開いていません。もう一度試すか、ノート全体を安全な場所にコピーするか、変更を破棄して保管庫を開いてください。
+	Discard the changes and open the vault	変更を破棄して保管庫を開く
+	Copy the whole note	ノート全体をコピー
+	the whole note was copied to the clipboard	ノート全体をクリップボードにコピーしました
+	The note changed on disk while it was open. Your text was saved as {name}, beside it.	開いている間にノートがディスク上で変更されました。テキストは隣の {name} として保存されました。
+	The note had been deleted or moved on disk. Your text was written again as {name}.	ノートはディスク上で削除または移動されていました。テキストは {name} として書き戻されました。
+	Your text was saved elsewhere	テキストは別の場所に保存されました
+	Stay open	開いたままにする

@@ -399,8 +399,14 @@
 	No AI connection yet.	Ainda não há conexão de IA.
 	Set up the connection	Configurar a conexão
 	The note could not be saved	Não foi possível salvar a nota
-	The window stayed open so your text is not lost. Try again, copy the text somewhere safe, or close without saving.	A janela continuou aberta para o seu texto não se perder. Tente de novo, copie o texto para um lugar seguro ou feche sem salvar.
 	Try again	Tentar de novo
-	Copy the text	Copiar o texto
 	Close without saving	Fechar sem salvar
-	the note's text was copied to the clipboard	o texto da nota foi copiado para a área de transferência
+	The window stayed open so your text is not lost. Try again, copy the whole note somewhere safe, or close without saving.	A janela continuou aberta para o seu texto não se perder. Tente de novo, copie a nota inteira para um lugar seguro ou feche sem salvar.
+	The other vault was not opened so your text is not lost. Try again, copy the whole note somewhere safe, or discard the changes and open the vault.	O outro cofre não foi aberto para o seu texto não se perder. Tente de novo, copie a nota inteira para um lugar seguro ou descarte as mudanças e abra o cofre.
+	Discard the changes and open the vault	Descartar as mudanças e abrir o cofre
+	Copy the whole note	Copiar a nota inteira
+	the whole note was copied to the clipboard	a nota inteira foi copiada para a área de transferência
+	The note changed on disk while it was open. Your text was saved as {name}, beside it.	A nota mudou no disco enquanto estava aberta. Seu texto foi salvo como {name}, ao lado dela.
+	The note had been deleted or moved on disk. Your text was written again as {name}.	A nota tinha sido apagada ou movida no disco. Seu texto foi gravado de novo como {name}.
+	Your text was saved elsewhere	Seu texto foi salvo em outro lugar
+	Stay open	Ficar aberta

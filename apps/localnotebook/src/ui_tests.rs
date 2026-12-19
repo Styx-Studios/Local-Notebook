@@ -3077,7 +3077,9 @@ fn a_close_that_wrote_a_conflict_copy_says_where_the_text_went() {
 
     assert!(window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "the close stops to tell");
     harness.run();
-    harness.get_by_label_contains("Nota (conflict ");
+    let notice = harness.get_by_label_contains(", beside it.");
+    let text = notice.accesskit_node().label().or_else(|| notice.accesskit_node().value()).unwrap_or_default();
+    assert!(text.contains("Nota (conflict "), "the notice names the copy: {text}");
     harness.get_by_label("Stay open");
     harness.get_by_label("Close").click();
     harness.step();
@@ -3155,8 +3157,15 @@ fn the_held_close_is_in_front() {
         app.open_window_for_test(crate::app::WindowForTest::CloseHeld);
     }
     harness.run();
-    let front = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("The note could not be saved"));
-    assert!(harness.ctx.memory(|memory| memory.areas().visible_layer_ids().contains(&front)), "the dialog is not in the foreground");
+    let button = harness.get_by_label("Close without saving").rect();
+    let in_front = harness.ctx.memory(|memory| {
+        memory
+            .areas()
+            .visible_layer_ids()
+            .into_iter()
+            .any(|layer| layer.order == egui::Order::Foreground && memory.area_rect(layer.id).is_some_and(|rect| rect.contains_rect(button)))
+    });
+    assert!(in_front, "the dialog is not in the foreground");
 }
 
 /// Opening another vault while the open note cannot be written: the vault is not switched, the
