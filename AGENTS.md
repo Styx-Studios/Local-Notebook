@@ -126,7 +126,9 @@ mode (`Mode` in `src/automation/session.rs`, where the rules and their tests liv
   pictures inside the vault (the result counts the others as `skipped`; the menu's export does the same).
 - **No flag, every mode:** the note paths (`note.*`, `file.rename`, the `note` of `file.export_*`, the
   `folder` of `file.new`; absolute, relative with `..` or a bare name) are resolved with their links
-  followed and refused outside the open vault; an absolute path with no vault open is refused too.
+  followed and refused outside the open vault; an absolute path with no vault open is refused too. A note
+  inside the vault is, flags or not, used and answered under the vault's own path (`Pasta/Nota.md`), whatever name reached it
+  (`\\?\`, an 8.3 short name, a link from outside into the vault).
 - **No flag, the window's channel (`--control`):** `file.open` reopens only the open vault or the one the
   app remembers, and the export destination must be inside the open vault.
 - **No flag, headless (`mcp`, `run --script`):** any folder opens as the vault and an export goes anywhere.
