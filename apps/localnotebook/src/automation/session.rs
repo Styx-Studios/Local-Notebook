@@ -13,8 +13,10 @@
 //!   in no hidden folder of the vault, with no trailing dot or space and no `:` ([`is_note`]).
 //!   `note.*`, `file.rename`, `file.save` and the exports take only that (the open note is checked
 //!   again before a command without `path` writes it); `file.new` and `file.rename` only ever make
-//!   that. An export carries only the pictures inside the vault (the others are counted as
-//!   `skipped`) and is written only under its format's extension (`.html`/`.htm`, `.pdf`).
+//!   that, never under a Windows device name. An export carries only the files the note shows that
+//!   are inside the vault and in no hidden folder of it, of any kind (the others are counted as
+//!   `skipped`; the menu's export says how many in its status line), and is written only under its
+//!   format's extension (`.html`/`.htm`, `.pdf`), never to a name with `:`.
 //! - **With `--automation-read-root`/`--automation-write-root`**, every vault and note a command
 //!   opens, reads, writes, renames or exports goes through [`craft_mcp::automation::Roots`]; a kind
 //!   left out grants none of its access, and a root outside the vault is the person's consent.

@@ -121,9 +121,12 @@ grant any of that access, and a root outside the vault is the user's consent to 
 mode (`Mode` in `src/automation/session.rs`, where the rules and their tests live):
 - **Every mode, flags or not:** a note is what the vault tree lists (a `.md` file, not hidden, in no hidden
   folder of the vault, no trailing dot or space, no `:`). `note.*`, `file.rename`, `file.save` and the
-  exports take only that, the open note included; `file.new` and `file.rename` only ever make that. An
-  export is written only under its format's extension (`.html`/`.htm`, `.pdf`) and carries only the
-  pictures inside the vault (the result counts the others as `skipped`; the menu's export does the same).
+  exports take only that, the open note included; `file.new` and `file.rename` only ever make that, never
+  under a Windows device name (`CON`, `NUL`, `COM1`…), and `file.new` creates `<name>.md` from the name it
+  checked (a final `.md` is taken off first). An export is written only under its format's extension
+  (`.html`/`.htm`, `.pdf`), never to a name with `:` (an NTFS stream), and carries only the files the note
+  shows that are inside the vault and in no hidden folder of it, of any kind (the result counts the others
+  as `skipped`; the menu's export leaves them out too and says how many in the status line).
 - **No flag, every mode:** the note paths (`note.*`, `file.rename`, the `note` of `file.export_*`, the
   `folder` of `file.new`; absolute, relative with `..` or a bare name) are resolved with their links
   followed and refused outside the open vault; an absolute path with no vault open is refused too. A note
