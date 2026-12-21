@@ -524,6 +524,196 @@ mod tests {
         std::fs::remove_dir_all(outside).ok();
     }
 
+    /// A folder beside the vaults holding a note and a text file nobody may reach without roots.
+    fn outside(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("localnotebook-outside-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        std::fs::write(dir.join("Segredo.md"), SECRET).expect("note");
+        std::fs::write(dir.join("perfil.txt"), SECRET).expect("file");
+        dir
+    }
+
+    const SECRET: &str = "# Segredo\n\nfora do cofre\n";
+
+    /// The refusal a path outside the open vault gets without roots.
+    fn refused_outside(e: &str) {
+        assert!(e.contains("outside the open vault") && e.contains("--automation-read-root"), "{e}");
+    }
+
+    #[test]
+    fn without_roots_a_note_outside_the_vault_is_refused() {
+        let dir = vault("fence");
+        let out = outside("fence");
+        let secret = out.join("Segredo.md");
+        let shown = secret.to_string_lossy().to_string();
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+
+        refused_outside(&exec(&mut s, "note.read", json!({"path": shown})).unwrap_err());
+        refused_outside(&exec(&mut s, "note.open", json!({"path": shown})).unwrap_err());
+        refused_outside(&exec(&mut s, "note.write", json!({"path": shown, "text": "trocado\n"})).unwrap_err());
+        refused_outside(&exec(&mut s, "file.rename", json!({"path": shown, "name": "Outro"})).unwrap_err());
+        refused_outside(&exec(&mut s, "file.export_html", json!({"note": shown, "path": dir.join("a.html").to_string_lossy()})).unwrap_err());
+        assert!(!dir.join("a.html").exists(), "nothing was exported");
+
+        // `..` that climbs out of the vault, with and without `.md`.
+        let name = out.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let climbing = format!("../{name}/Segredo");
+        refused_outside(&exec(&mut s, "note.read", json!({"path": climbing})).unwrap_err());
+        refused_outside(&exec(&mut s, "note.write", json!({"path": format!("{climbing}.md"), "text": "trocado\n"})).unwrap_err());
+
+        // A new note in a folder outside the vault, absolute or climbing.
+        refused_outside(&exec(&mut s, "file.new", json!({"name": "Gama", "folder": out.to_string_lossy()})).unwrap_err());
+        refused_outside(&exec(&mut s, "file.new", json!({"name": "Gama", "folder": format!("../{name}")})).unwrap_err());
+        assert!(!out.join("Gama.md").exists(), "no note was created outside the vault");
+
+        // The vault's open note did not move to the outside one, and the outside files are intact.
+        assert_eq!(state(&s.vault)["active"], "Alfa.md");
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), SECRET);
+        assert_eq!(std::fs::read_to_string(out.join("perfil.txt")).unwrap(), SECRET);
+        let left: Vec<_> = std::fs::read_dir(&out).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 2, "only the two files that were there: {left:?}");
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(out).ok();
+    }
+
+    #[test]
+    fn without_roots_a_note_inside_the_vault_is_reached_by_any_name() {
+        let dir = vault("inner");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        let absolute = dir.join("Pasta").join("Beta.md");
+        let read = exec(&mut s, "note.read", json!({"path": absolute.to_string_lossy()})).unwrap();
+        assert_eq!(read["path"], "Pasta/Beta.md");
+        exec(&mut s, "note.write", json!({"path": absolute.to_string_lossy(), "text": "# Beta\n\nabsoluta\n"})).unwrap();
+        assert_eq!(std::fs::read_to_string(&absolute).unwrap(), "# Beta\n\nabsoluta\n");
+        // `..` that stays inside the vault, the relative path and the bare name.
+        assert_eq!(
+            exec(&mut s, "note.read", json!({"path": "Pasta/../Alfa.md"})).unwrap()["text"].as_str().map(|t| t.contains("# Alfa")),
+            Some(true)
+        );
+        assert_eq!(exec(&mut s, "note.read", json!({"path": "Pasta/Beta"})).unwrap()["path"], "Pasta/Beta.md");
+        assert_eq!(exec(&mut s, "note.read", json!({"path": "Beta"})).unwrap()["path"], "Pasta/Beta.md");
+        exec(&mut s, "note.open", json!({"path": absolute.to_string_lossy()})).unwrap();
+        exec(&mut s, "file.new", json!({"name": "Gama", "folder": "Pasta"})).unwrap();
+        assert!(dir.join("Pasta").join("Gama.md").is_file());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn without_a_vault_an_absolute_note_is_refused() {
+        let out = outside("novault");
+        let secret = out.join("Segredo.md");
+        let mut s = Session::new(None);
+        for (id, params) in [
+            ("note.read", json!({"path": secret.to_string_lossy()})),
+            ("note.open", json!({"path": secret.to_string_lossy()})),
+            ("note.write", json!({"path": secret.to_string_lossy(), "text": "trocado\n"})),
+        ] {
+            let e = exec(&mut s, id, params).unwrap_err();
+            assert!(e.contains("no vault is open"), "{id}: {e}");
+        }
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), SECRET);
+        std::fs::remove_dir_all(out).ok();
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_note_is_refused() {
+        let dir = vault("kind");
+        std::fs::write(dir.join("lista.txt"), SECRET).expect("file");
+        std::fs::create_dir_all(dir.join(".oculta")).expect("folder");
+        std::fs::write(dir.join(".oculta").join("Nota.md"), SECRET).expect("note");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        for asked in [dir.join("lista.txt"), dir.join(".oculta").join("Nota.md")] {
+            let shown = asked.to_string_lossy().to_string();
+            for (id, params) in [
+                ("note.read", json!({"path": shown})),
+                ("note.open", json!({"path": shown})),
+                ("note.write", json!({"path": shown, "text": "trocado\n"})),
+            ] {
+                let e = exec(&mut s, id, params).unwrap_err();
+                assert!(e.contains("not a note"), "{id} {shown}: {e}");
+            }
+            assert_eq!(std::fs::read_to_string(&asked).unwrap(), SECRET);
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Make `link` a folder link to `target`: a symbolic link where the system allows one, else (on
+    /// Windows) a junction, which needs no privilege. `Err` says why neither could be made.
+    fn folder_link(target: &Path, link: &Path) -> Result<(), String> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).map_err(|e| format!("symlink: {e}"))
+        }
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_dir(target, link).is_ok() {
+                return Ok(());
+            }
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .map_err(|e| format!("mklink /J: {e}"))?;
+            if made.status.success() && link.is_dir() { Ok(()) } else { Err(format!("mklink /J: {}", String::from_utf8_lossy(&made.stderr).trim())) }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (target, link);
+            Err("no folder links on this system".into())
+        }
+    }
+
+    #[test]
+    fn a_link_inside_the_vault_that_leads_out_is_refused() {
+        let dir = vault("link");
+        let out = outside("link");
+        let link = dir.join("Fora");
+        if let Err(why) = folder_link(&out, &link) {
+            eprintln!("skipped: this account cannot make a folder link or a junction ({why})");
+            std::fs::remove_dir_all(dir).ok();
+            std::fs::remove_dir_all(out).ok();
+            return;
+        }
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        let through = link.join("Segredo.md").to_string_lossy().to_string();
+        for asked in ["Fora/Segredo.md", "Fora/Segredo", through.as_str()] {
+            refused_outside(&exec(&mut s, "note.read", json!({"path": asked})).unwrap_err());
+            refused_outside(&exec(&mut s, "note.write", json!({"path": asked, "text": "trocado\n"})).unwrap_err());
+            refused_outside(&exec(&mut s, "note.open", json!({"path": asked})).unwrap_err());
+        }
+        refused_outside(&exec(&mut s, "file.new", json!({"name": "Gama", "folder": "Fora"})).unwrap_err());
+        assert!(!out.join("Gama.md").exists());
+        assert_eq!(std::fs::read_to_string(out.join("Segredo.md")).unwrap(), SECRET);
+        // The link goes first: removing the vault must not walk into the folder it points at.
+        std::fs::remove_dir(&link).or_else(|_| std::fs::remove_file(&link)).ok();
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(out).ok();
+    }
+
+    #[test]
+    fn with_roots_a_note_in_another_root_is_reached_as_before() {
+        let inside = vault("rootsin");
+        let out = outside("rootsout");
+        let roots = Roots::new(&[inside.as_path(), out.as_path()], &[inside.as_path(), out.as_path()]).unwrap().unwrap();
+        let mut s = Session::new(Some(roots));
+        exec(&mut s, "file.open", json!({"path": inside.to_string_lossy()})).unwrap();
+        let secret = out.join("Segredo.md");
+        let read = exec(&mut s, "note.read", json!({"path": secret.to_string_lossy()})).unwrap();
+        assert_eq!(read["text"], SECRET, "a root outside the vault is the user's consent");
+        exec(&mut s, "note.write", json!({"path": secret.to_string_lossy(), "text": "# Segredo\n\nconsentido\n"})).unwrap();
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "# Segredo\n\nconsentido\n");
+        exec(&mut s, "file.new", json!({"name": "Gama", "folder": out.to_string_lossy()})).unwrap();
+        assert!(out.join("Gama.md").is_file());
+        std::fs::remove_dir_all(inside).ok();
+        std::fs::remove_dir_all(out).ok();
+    }
+
     #[test]
     fn window_only_commands_say_where_they_run() {
         let mut s = Session::new(None);
