@@ -1207,7 +1207,10 @@ impl LocalApp {
             return;
         }
         match write_pdf(&mut self.vault, &path) {
-            Ok(report) => {
+            Ok(PdfExport { report, skipped }) => {
+                if skipped > 0 {
+                    log::warn!("export: {skipped} picture(s) outside the vault left out of {}", path.display());
+                }
                 let pages = report.pages.to_string();
                 self.vault.message =
                     Some(i18n::tr_fmt("{pages} pages written to {path}", &[("pages", &pages), ("path", &path.display().to_string())]));
@@ -1227,7 +1230,12 @@ impl LocalApp {
             return;
         }
         let copied = match write_html(&mut self.vault, &path, i18n::code()) {
-            Ok(copied) => copied,
+            Ok(HtmlExport { copied, skipped }) => {
+                if skipped > 0 {
+                    log::warn!("export: {skipped} picture(s) outside the vault left out of {}", path.display());
+                }
+                copied
+            }
             Err(error) => {
                 self.vault.message = Some(format!("{}: {error}", tl!("could not write the page")));
                 return;
@@ -1696,12 +1704,31 @@ pub(crate) fn export_note_pdf(
 
 /// Writes the open note as a PDF, for the menu and for an agent (`file.export_pdf`). The faces are
 /// the app's own (embedded at build time).
-pub(crate) fn write_pdf(vault: &mut VaultState, path: &std::path::Path) -> Result<localnotebook_pdf::Report, String> {
+///
+/// A picture outside the vault is left out (the placeholder is printed); `skipped` counts them.
+pub(crate) fn write_pdf(vault: &mut VaultState, path: &std::path::Path) -> Result<PdfExport, String> {
     let Some(active) = vault.active.clone() else { return Err("no note is open".into()) };
     let title = active.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
     vault.refresh_preview();
     let blocks = vault.preview().to_vec();
-    export_note_pdf(&blocks, &title, vault, path).map_err(|e| e.to_string())
+    let skipped = vault.attachments_outside(&localnotebook_md::html::images(&blocks));
+    let report = export_note_pdf(&blocks, &title, vault, path).map_err(|e| e.to_string())?;
+    Ok(PdfExport { report, skipped })
+}
+
+/// What [`write_pdf`] wrote.
+pub(crate) struct PdfExport {
+    pub report: localnotebook_pdf::Report,
+    /// Pictures left out because they are outside the vault.
+    pub skipped: usize,
+}
+
+/// What [`write_html`] wrote beside the page.
+pub(crate) struct HtmlExport {
+    /// Pictures copied into `_attachments/` beside the page.
+    pub copied: usize,
+    /// Pictures left out because they are outside the vault.
+    pub skipped: usize,
 }
 
 /// Writes the open note as one HTML page and copies the pictures it shows beside it, for the menu
@@ -1709,8 +1736,9 @@ pub(crate) fn write_pdf(vault: &mut VaultState, path: &std::path::Path) -> Resul
 ///
 /// The page is what the reading view draws: the same blocks, the same callouts, the stylesheet
 /// inlined and the palette following the reader's system. A `[[Nota]]` becomes `Nota.html`, so
-/// exporting the notes it points at into the same folder makes the link work.
-pub(crate) fn write_html(vault: &mut VaultState, path: &std::path::Path, lang: &str) -> Result<usize, String> {
+/// exporting the notes it points at into the same folder makes the link work. Only pictures inside
+/// the vault are copied: one outside it (a `..`, an absolute path, a link) is counted in `skipped`.
+pub(crate) fn write_html(vault: &mut VaultState, path: &std::path::Path, lang: &str) -> Result<HtmlExport, String> {
     let Some(active) = vault.active.clone() else { return Err("no note is open".into()) };
     let name = active.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
     vault.refresh_preview();
@@ -1719,10 +1747,18 @@ pub(crate) fn write_html(vault: &mut VaultState, path: &std::path::Path, lang: &
 
     // The pictures keep the vault's `_attachments/` layout, so the note's own paths stay right.
     let mut copied = 0;
+    let mut skipped = 0;
     if let Some(folder) = path.parent() {
         let wanted = localnotebook_md::html::images(vault.preview());
         for destination in wanted {
-            let Some(source) = vault.attachment_path(&destination) else { continue };
+            let source = match vault.export_attachment(&destination) {
+                crate::vault_state::ExportAttachment::Inside(source) => source,
+                crate::vault_state::ExportAttachment::Outside => {
+                    skipped += 1;
+                    continue;
+                }
+                crate::vault_state::ExportAttachment::Missing => continue,
+            };
             let Some(file_name) = source.file_name().map(|name| name.to_os_string()) else { continue };
             let target_folder = folder.join("_attachments");
             if std::fs::create_dir_all(&target_folder).is_err() {
@@ -1733,7 +1769,7 @@ pub(crate) fn write_html(vault: &mut VaultState, path: &std::path::Path, lang: &
             }
         }
     }
-    Ok(copied)
+    Ok(HtmlExport { copied, skipped })
 }
 
 /// Which note a random open picks: any of them, never the one already open.

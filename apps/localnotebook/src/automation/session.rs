@@ -317,14 +317,14 @@ pub fn export(vault: &mut VaultState, roots: Option<&Roots>, mode: &Mode, note: 
     let target = PathBuf::from(&asked);
     match format {
         Format::Html => {
-            let copied = crate::app::write_html(vault, &target, crate::i18n::code())?;
+            let written = crate::app::write_html(vault, &target, crate::i18n::code())?;
             let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-            Ok(json!({"path": asked, "format": format.id(), "bytes": bytes, "images": copied}))
+            Ok(json!({"path": asked, "format": format.id(), "bytes": bytes, "images": written.copied, "skipped": written.skipped}))
         }
         Format::Pdf => {
-            let report = crate::app::write_pdf(vault, &target)?;
+            let written = crate::app::write_pdf(vault, &target)?;
             let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-            Ok(json!({"path": asked, "format": format.id(), "bytes": bytes, "pages": report.pages}))
+            Ok(json!({"path": asked, "format": format.id(), "bytes": bytes, "pages": written.report.pages, "skipped": written.skipped}))
         }
     }
 }

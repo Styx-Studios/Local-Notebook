@@ -23,6 +23,17 @@ pub struct QueryOutcome {
     pub mistakes: Vec<String>,
 }
 
+/// Where an exported picture is ([`VaultState::export_attachment`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportAttachment {
+    /// In the vault: the export takes it.
+    Inside(PathBuf),
+    /// Found, but outside the vault: the export leaves it out.
+    Outside,
+    /// No such file.
+    Missing,
+}
+
 /// What a save did with the open note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Saved {
@@ -869,7 +880,9 @@ impl VaultState {
     ///
     /// A note writes `![[foto.png]]` or `![alt](_attachments/foto.png)`; both land here. The lookup
     /// follows the vault's own convention - the note's folder first, then the vault root, then
-    /// `_attachments/` in either - and never leaves the vault or touches the network.
+    /// `_attachments/` in either - and never touches the network. A `..`, an absolute path or a
+    /// link in the vault can still lead outside it: the reading view shows such a picture, the
+    /// exports do not ([`Self::export_attachment`]).
     pub fn attachment_path(&self, destination: &str) -> Option<PathBuf> {
         let root = self.root.as_ref()?;
         let target = links::from_url(destination).unwrap_or_else(|| destination.to_string());
@@ -884,11 +897,28 @@ impl VaultState {
             .find(|candidate| candidate.is_file())
     }
 
+    /// The file an image destination points at, for an export: only a file whose real path (links
+    /// followed) is inside the vault. A note from someone else must not carry a file of the reader's
+    /// out of the vault into a page or a PDF.
+    pub fn export_attachment(&self, destination: &str) -> ExportAttachment {
+        let Some(path) = self.attachment_path(destination) else { return ExportAttachment::Missing };
+        let inside = match (self.root.as_deref().map(std::fs::canonicalize), std::fs::canonicalize(&path)) {
+            (Some(Ok(root)), Ok(real)) => real.starts_with(&root),
+            _ => false,
+        };
+        if inside { ExportAttachment::Inside(path) } else { ExportAttachment::Outside }
+    }
+
+    /// How many of `destinations` an export leaves out because they lead outside the vault.
+    pub fn attachments_outside(&self, destinations: &[String]) -> usize {
+        destinations.iter().filter(|destination| self.export_attachment(destination) == ExportAttachment::Outside).count()
+    }
+
     /// The bytes of an attachment of the open note, for the PDF export: `None` when the vault has
-    /// no such file, or when it is too big to be carried into the document (the export prints the
-    /// placeholder instead).
+    /// no such file, when the file is outside the vault ([`Self::export_attachment`]), or when it is
+    /// too big to be carried into the document (the export prints the placeholder instead).
     pub fn attachment_bytes(&self, destination: &str) -> Option<std::sync::Arc<Vec<u8>>> {
-        let path = self.attachment_path(destination)?;
+        let ExportAttachment::Inside(path) = self.export_attachment(destination) else { return None };
         let size = std::fs::metadata(&path).ok()?.len();
         if size > localnotebook_pdf::MAX_IMAGE_BYTES as u64 {
             return None;
