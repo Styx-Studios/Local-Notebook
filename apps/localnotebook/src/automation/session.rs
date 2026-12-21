@@ -261,7 +261,15 @@ pub fn write_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<&
 
 /// Create a note and open it (`file.new`), as the New note dialog does with its template.
 pub fn new_note(vault: &mut VaultState, roots: Option<&Roots>, name: &str, text: Option<&str>, folder: Option<&str>) -> Result<Value, String> {
-    let name = name.trim();
+    // One name, checked and created: trimmed, a final `.md` (any case) taken off, so the file is
+    // always `<name>.md`.
+    let trimmed = name.trim();
+    let name = trimmed
+        .len()
+        .checked_sub(3)
+        .and_then(|at| Some((trimmed.get(..at)?, trimmed.get(at..)?)))
+        .filter(|(_, tail)| tail.eq_ignore_ascii_case(".md"))
+        .map_or(trimmed, |(stem, _)| stem);
     if name.is_empty() {
         return Err("`name` is empty: a note needs a name".into());
     }
@@ -270,10 +278,12 @@ pub fn new_note(vault: &mut VaultState, roots: Option<&Roots>, name: &str, text:
         Some(folder) => vault_form(vault, &root.join(clean(folder))),
         None => root.clone(),
     };
-    let target = folder.join(if name.to_ascii_lowercase().ends_with(".md") { name.to_string() } else { format!("{name}.md") });
+    let target = folder.join(format!("{name}.md"));
+    device_name_refusal(&format!("{name}.md"))?;
     within_vault(vault, roots, &target)?;
     let file = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    if !note_file_name(&file) || hidden_in_vault(vault, &target) {
+    // A name ending in a dot or a space would lose it on Windows (`z.md.` → `z.md..md`).
+    if name.ends_with(['.', ' ']) || !note_file_name(&file) || vault.hidden_in_vault(&target) {
         return Err(not_a_note(&target));
     }
     check(roots, &display(&target), Access::Write)?;
@@ -346,6 +356,11 @@ pub fn export(vault: &mut VaultState, roots: Option<&Roots>, mode: &Mode, note: 
     };
     if !fits {
         return Err(format!("`{asked}`: a {} export is written to a file with the {wanted} extension", format.id()));
+    }
+    // A `:` in a name writes an NTFS stream of another file (`existing.txt:x.html`); the drive
+    // letter's own colon is the prefix, not a name.
+    if target.components().any(|part| matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().contains(':'))) {
+        return Err(format!("`{asked}`: a file name with `:` is not an export destination"));
     }
     check(roots, &asked, Access::Write)?;
     if matches!(mode, Mode::Live { .. }) {
@@ -466,11 +481,23 @@ pub(crate) fn reach_note(vault: &VaultState, roots: Option<&Roots>, asked: &str)
 }
 
 /// Whether a `note.write` to `asked` (none: the open note) would replace the open note's text, for
-/// the window, which must not write over text that is waiting for the person.
+/// the window, which must not write over text that is waiting for the person. A path the write
+/// would refuse is refused here, with its reason.
 pub(crate) fn writes_the_open_note(vault: &VaultState, roots: Option<&Roots>, asked: Option<&str>) -> Result<bool, String> {
     let Some(asked) = asked else { return Ok(true) };
-    let Some(active) = vault.active.as_deref() else { return Ok(false) };
-    Ok(reach_note(vault, roots, asked).map_or(true, |path| path == active))
+    let path = reach_note(vault, roots, asked)?;
+    Ok(vault.active.as_deref() == Some(path.as_path()))
+}
+
+/// Refuse a note file name that Windows reserves for a device (`CON.md`, `nul.md`, `COM1.md`): the
+/// file could not be opened there, and a vault travels between systems.
+fn device_name_refusal(file: &str) -> Result<(), String> {
+    let stem = file.split('.').next().unwrap_or(file).trim_end_matches(' ').to_ascii_uppercase();
+    let numbered = |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"));
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT") {
+        return Err(format!("`{file}` is a device name on Windows: a note cannot be called that"));
+    }
+    Ok(())
 }
 
 /// `path` as the vault names it, when it lies inside the open vault: the root as [`VaultState`]
@@ -481,7 +508,7 @@ pub(crate) fn writes_the_open_note(vault: &VaultState, roots: Option<&Roots>, as
 fn vault_form(vault: &VaultState, path: &Path) -> PathBuf {
     let Some(root) = vault.root.as_deref() else { return path.to_path_buf() };
     let Ok(real_root) = std::fs::canonicalize(root) else { return path.to_path_buf() };
-    match real_path(path).strip_prefix(&real_root) {
+    match crate::vault_state::real_path(path).strip_prefix(&real_root) {
         Ok(below) => root.join(below),
         Err(_) => path.to_path_buf(),
     }
@@ -516,7 +543,7 @@ fn within_vault(vault: &VaultState, roots: Option<&Roots>, path: &Path) -> Resul
 fn is_note(vault: &VaultState, path: &Path) -> Result<(), String> {
     let real = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", display(path)))?;
     let name = real.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    if !note_file_name(&name) || hidden_in_vault(vault, &real) {
+    if !note_file_name(&name) || vault.hidden_in_vault(&real) {
         return Err(not_a_note(path));
     }
     Ok(())
@@ -544,6 +571,7 @@ fn note_file_name(name: &str) -> bool {
 /// has it, so `x.cmd`, `x.` or `.x.md` would not be notes.
 fn renamed_file_name(name: &str) -> Result<String, String> {
     let file = if Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.md") };
+    device_name_refusal(&file)?;
     if name.contains("..") || !note_file_name(&file) {
         return Err(format!(
             "`{name}` would not be a note: a rename keeps the note a `.md` file in its own folder (no folder separators, \
@@ -551,42 +579,6 @@ fn renamed_file_name(name: &str) -> Result<String, String> {
         ));
     }
     Ok(file)
-}
-
-/// Whether `path`, links followed as far as it exists, lies in a hidden folder of the open vault
-/// (or is a hidden file there), or climbs with a `..` that could not be resolved.
-fn hidden_in_vault(vault: &VaultState, path: &Path) -> bool {
-    let Some(root) = vault.root.as_deref().and_then(|root| std::fs::canonicalize(root).ok()) else { return false };
-    let real = real_path(path);
-    match real.strip_prefix(&root) {
-        Ok(below) => below.components().any(|part| match part {
-            std::path::Component::Normal(name) => name.to_string_lossy().starts_with('.'),
-            std::path::Component::ParentDir => true,
-            _ => false,
-        }),
-        Err(_) => false,
-    }
-}
-
-/// `path` made absolute, its links followed as far as it exists, the names below that appended as
-/// given (a note about to be created does not exist yet).
-fn real_path(path: &Path) -> PathBuf {
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut missing = Vec::new();
-    let mut at = absolute.as_path();
-    loop {
-        if let Ok(mut found) = std::fs::canonicalize(at) {
-            found.extend(missing.iter().rev());
-            return found;
-        }
-        match (at.file_name(), at.parent()) {
-            (Some(name), Some(parent)) => {
-                missing.push(name.to_os_string());
-                at = parent;
-            }
-            _ => return absolute,
-        }
-    }
 }
 
 /// A note's path as replies show it: vault-relative with `/` separators.
@@ -1005,7 +997,9 @@ mod tests {
         let mut s = Session::new(None);
         exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
         for file in ["existing.txt:x.html", "a:b.html"] {
-            let e = exec(&mut s, "file.export_html", json!({"path": dir.join(file).to_string_lossy()})).unwrap_err();
+            // Joined as text: `Path::join("a:b.html")` would read `a:` as a drive.
+            let asked = format!("{}/{file}", dir.to_string_lossy());
+            let e = exec(&mut s, "file.export_html", json!({"path": asked})).unwrap_err();
             assert!(e.contains("`:`"), "{file}: {e}");
         }
         assert_eq!(std::fs::read_to_string(dir.join("existing.txt")).unwrap(), SECRET);

@@ -92,7 +92,7 @@ impl LocalApp {
             "note.read" => self.vault_read(|vault, roots| session::read_note(vault, roots, opt(&args, "path"))),
             "note.write" => {
                 let (path, text) = (opt(&args, "path"), arg(&args, id, "text")?);
-                if self.held.is_some() && self.writes_the_open_note(path) {
+                if self.held.is_some() && session::writes_the_open_note(&self.vault, self.roots.as_ref(), path)? {
                     return Err("the open note has text that could not be saved, and the window is waiting for the \
                                 person to decide about it: try again after they do"
                         .into());
@@ -120,15 +120,6 @@ impl LocalApp {
                 Ok(json!({"command": id, "state": session::state(&self.vault)}))
             }
         }
-    }
-
-    /// Whether a `note.write` to `asked` (none: the open note) would replace the open note's text.
-    fn writes_the_open_note(&self, asked: Option<&str>) -> bool {
-        let Some(asked) = asked else { return true };
-        let Some(active) = self.vault.active.as_deref() else { return false };
-        // The same path the write will take: an alias of the open note (`\\?\`, a short name, a link
-        // into the vault) is the open note.
-        session::reach_note(&self.vault, self.roots.as_ref(), asked).map_or(true, |path| path == active)
     }
 
     /// Run `f` on the app's vault with the automation roots in hand: the fields are borrowed apart

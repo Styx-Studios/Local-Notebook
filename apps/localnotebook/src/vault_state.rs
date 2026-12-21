@@ -23,12 +23,33 @@ pub struct QueryOutcome {
     pub mistakes: Vec<String>,
 }
 
-/// Where an exported picture is ([`VaultState::export_attachment`]).
+/// `path` made absolute, its links followed as far as it exists, the names below that appended as
+/// given (a note about to be created does not exist yet).
+pub(crate) fn real_path(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut missing = Vec::new();
+    let mut at = absolute.as_path();
+    loop {
+        if let Ok(mut found) = std::fs::canonicalize(at) {
+            found.extend(missing.iter().rev());
+            return found;
+        }
+        match (at.file_name(), at.parent()) {
+            (Some(name), Some(parent)) => {
+                missing.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return absolute,
+        }
+    }
+}
+
+/// Where an exported file is ([`VaultState::export_attachment`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExportAttachment {
     /// In the vault: the export takes it.
     Inside(PathBuf),
-    /// Found, but outside the vault: the export leaves it out.
+    /// Found, but outside the vault or in a hidden folder of it: the export leaves it out.
     Outside,
     /// No such file.
     Missing,
@@ -898,18 +919,35 @@ impl VaultState {
     }
 
     /// The file an image destination points at, for an export: only a file whose real path (links
-    /// followed) is inside the vault. A note from someone else must not carry a file of the reader's
-    /// out of the vault into a page or a PDF.
+    /// followed) is inside the vault and in no hidden folder of it ([`Self::hidden_in_vault`]). A
+    /// note from someone else must not carry a file of the reader's (outside the vault, or
+    /// `.git/config`, `.env`) into a page or a PDF. Any kind of file counts, not only pictures.
     pub fn export_attachment(&self, destination: &str) -> ExportAttachment {
         let Some(path) = self.attachment_path(destination) else { return ExportAttachment::Missing };
         let inside = match (self.root.as_deref().map(std::fs::canonicalize), std::fs::canonicalize(&path)) {
-            (Some(Ok(root)), Ok(real)) => real.starts_with(&root),
+            (Some(Ok(root)), Ok(real)) => real.starts_with(&root) && !self.hidden_in_vault(&real),
             _ => false,
         };
         if inside { ExportAttachment::Inside(path) } else { ExportAttachment::Outside }
     }
 
-    /// How many of `destinations` an export leaves out because they lead outside the vault.
+    /// Whether `path`, links followed as far as it exists, lies in a hidden folder of the open vault
+    /// (or is a hidden file there), or climbs with a `..` that could not be resolved: what the tree
+    /// does not list, the automation does not touch and the exports do not carry.
+    pub fn hidden_in_vault(&self, path: &Path) -> bool {
+        let Some(root) = self.root.as_deref().and_then(|root| std::fs::canonicalize(root).ok()) else { return false };
+        match real_path(path).strip_prefix(&root) {
+            Ok(below) => below.components().any(|part| match part {
+                std::path::Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+                std::path::Component::ParentDir => true,
+                _ => false,
+            }),
+            Err(_) => false,
+        }
+    }
+
+    /// How many of `destinations` an export leaves out because they lead outside the vault or into a
+    /// hidden folder of it.
     pub fn attachments_outside(&self, destinations: &[String]) -> usize {
         destinations.iter().filter(|destination| self.export_attachment(destination) == ExportAttachment::Outside).count()
     }
