@@ -117,8 +117,15 @@ Live mode: `localnotebook --control PORT` opens the JSON channel on `127.0.0.1` 
 refused before connecting). `--automation-read-root DIR`/`--automation-write-root DIR`
 (repeatable, `--flag=DIR`) confine the files the commands open, read, write and export
 (rename needs write access to the whole vault: it can rewrite any note); a kind without a root does not
-grant any of that access and, with no flag at all, there is no confinement. With an app running, the flags
-go to the app. All three paths have tests in `tests/agent_native.rs`.
+grant any of that access. With no flag at all, the note commands (`note.open`, `note.read`, `note.write`,
+`file.rename`, the `note` of `file.export_*` and the `folder` of `file.new`) reach only the open vault:
+every path, absolute, relative with `..` or a bare name, is resolved with its links followed and refused
+when it lands outside the vault, and an absolute path with no vault open is refused too. A root outside
+the vault is the user's consent to reach it. Under any flags, `note.*` and `file.rename` take only what
+the vault tree lists as a note (a `.md` file, not hidden, in no hidden folder of the vault). Not confined
+without flags: `file.open` (any folder can become the vault) and the export destination. With an app
+running, the flags go to the app. All three paths have tests in `tests/agent_native.rs`; the confinement
+is tested in `src/automation/session.rs`.
 
 ## Upstream and the `C:\Dev\storytold` folder
 
