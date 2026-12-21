@@ -269,6 +269,7 @@
 	HTML page	Página HTML
 	exported to {file}	exportado a {file}
 @plural	{n} image copied|{n} images copied	{n} imagen copiada|{n} imágenes copiadas
+@plural	{n} file outside the vault or in a hidden folder was left out|{n} files outside the vault or in a hidden folder were left out	{n} archivo fuera del cofre o en una carpeta oculta quedó fuera|{n} archivos fuera del cofre o en una carpeta oculta quedaron fuera
 	could not write the page	no se pudo escribir la página
 	note	nota
 	Import Anki cards (text)…	Importar tarjetas de Anki (texto)…

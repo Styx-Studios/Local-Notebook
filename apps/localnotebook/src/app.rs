@@ -1208,12 +1208,14 @@ impl LocalApp {
         }
         match write_pdf(&mut self.vault, &path) {
             Ok(PdfExport { report, skipped }) => {
-                if skipped > 0 {
-                    log::warn!("export: {skipped} picture(s) outside the vault left out of {}", path.display());
-                }
                 let pages = report.pages.to_string();
-                self.vault.message =
-                    Some(i18n::tr_fmt("{pages} pages written to {path}", &[("pages", &pages), ("path", &path.display().to_string())]));
+                let mut message = i18n::tr_fmt("{pages} pages written to {path}", &[("pages", &pages), ("path", &path.display().to_string())]);
+                // A picture the preview shows but the PDF could not carry is said, not only logged.
+                if let Some(left_out) = left_out_status(skipped) {
+                    message.push_str(" · ");
+                    message.push_str(&left_out);
+                }
+                self.vault.message = Some(message);
             }
             Err(error) => self.vault.message = Some(format!("{}: {error}", tl!("could not write the PDF"))),
         }
@@ -1229,13 +1231,8 @@ impl LocalApp {
             self.vault.message = Some(tl!("open a note first").to_string());
             return;
         }
-        let copied = match write_html(&mut self.vault, &path, i18n::code()) {
-            Ok(HtmlExport { copied, skipped }) => {
-                if skipped > 0 {
-                    log::warn!("export: {skipped} picture(s) outside the vault left out of {}", path.display());
-                }
-                copied
-            }
+        let HtmlExport { copied, skipped } = match write_html(&mut self.vault, &path, i18n::code()) {
+            Ok(written) => written,
             Err(error) => {
                 self.vault.message = Some(format!("{}: {error}", tl!("could not write the page")));
                 return;
@@ -1247,6 +1244,10 @@ impl LocalApp {
         if copied > 0 {
             message.push_str(" · ");
             message.push_str(&i18n::trn(copied as u64, "{n} image copied", "{n} images copied"));
+        }
+        if let Some(left_out) = left_out_status(skipped) {
+            message.push_str(" · ");
+            message.push_str(&left_out);
         }
         self.vault.message = Some(message);
     }
@@ -2144,8 +2145,13 @@ fn window_button(ui: &mut egui::Ui, button: craft_window::Button) {
 /// What an export's status line adds when files the note shows were left out because they are
 /// outside the vault or in a hidden folder: `None` when none were.
 pub(crate) fn left_out_status(skipped: usize) -> Option<String> {
-    let _ = skipped;
-    None
+    (skipped > 0).then(|| {
+        i18n::trn(
+            skipped as u64,
+            "{n} file outside the vault or in a hidden folder was left out",
+            "{n} files outside the vault or in a hidden folder were left out",
+        )
+    })
 }
 
 #[cfg(test)]

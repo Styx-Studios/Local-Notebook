@@ -269,6 +269,7 @@
 	HTML page	HTML ページ
 	exported to {file}	{file} に書き出しました
 @plural	{n} image copied|{n} images copied	画像 {n} 件をコピーしました
+@plural	{n} file outside the vault or in a hidden folder was left out|{n} files outside the vault or in a hidden folder were left out	保管庫の外か隠しフォルダーにあるファイル {n} 件は含めませんでした
 	could not write the page	ページを書き出せませんでした
 	note	ノート
 	Import Anki cards (text)…	Anki のカードを読み込む（テキスト）…
