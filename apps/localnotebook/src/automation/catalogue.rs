@@ -89,7 +89,9 @@ pub fn params(id: &str) -> Value {
         schema["required"] = json!(keys);
         schema
     };
-    let note = text("The note: a vault-relative path (`Pasta/Nota.md`), a note name, or an absolute path");
+    let note = text(
+        "The note (a `.md` file the vault lists): a vault-relative path (`Pasta/Nota.md`), a note name, or an absolute path inside the open vault (another folder only with --automation-read-root/--automation-write-root)",
+    );
     match id {
         "file.open" => required(only(json!({"path": text("The vault folder to open")})), &["path"]),
         "file.new" => required(

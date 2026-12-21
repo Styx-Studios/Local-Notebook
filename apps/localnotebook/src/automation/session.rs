@@ -9,8 +9,11 @@
 //!
 //! **Deny by default.** With `--automation-read-root`/`--automation-write-root`, every vault and
 //! note a command opens, reads, writes, renames or exports goes through
-//! [`craft_mcp::automation::Roots`]; a kind left out grants none of its access. No roots at all
-//! means no confinement (the user's own app).
+//! [`craft_mcp::automation::Roots`]; a kind left out grants none of its access. With no roots at
+//! all, the note commands reach only the open vault ([`reach_note`], [`within_vault`]): a path that
+//! resolves outside it, links followed, is refused. Either way, `note.*` and `file.rename` take only
+//! what the vault tree lists as a note. Not confined without roots: `file.open` (any folder can become
+//! the vault) and the export destination.
 
 use std::path::{Path, PathBuf};
 
@@ -154,7 +157,7 @@ pub fn open_vault(vault: &mut VaultState, roots: Option<&Roots>, path: &str) -> 
 
 /// Open a note in the editor (`note.open`): its text becomes the buffer.
 pub fn open_note(vault: &mut VaultState, roots: Option<&Roots>, asked: &str) -> Result<Value, String> {
-    let path = note_path(vault, asked)?;
+    let path = reach_note(vault, roots, asked)?;
     check(roots, &display(&path), Access::Read)?;
     if vault.active.as_deref() != Some(path.as_path()) {
         vault.open_note(&path);
@@ -169,7 +172,7 @@ pub fn open_note(vault: &mut VaultState, roots: Option<&Roots>, asked: &str) -> 
 pub fn read_note(vault: &VaultState, roots: Option<&Roots>, asked: Option<&str>) -> Result<Value, String> {
     let (path, text) = match asked {
         Some(asked) => {
-            let path = note_path(vault, asked)?;
+            let path = reach_note(vault, roots, asked)?;
             check(roots, &display(&path), Access::Read)?;
             let text = localnotebook_vault::read_note(&path).map_err(|e| format!("{}: {e}", display(&path)))?;
             (path, text)
@@ -185,7 +188,7 @@ pub fn read_note(vault: &VaultState, roots: Option<&Roots>, asked: Option<&str>)
 /// Replace a note's whole text and write it (`note.write`), atomically, as the editor's save does.
 pub fn write_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<&str>, text: &str) -> Result<Value, String> {
     let path = match asked {
-        Some(asked) => note_path(vault, asked)?,
+        Some(asked) => reach_note(vault, roots, asked)?,
         None => vault.active.clone().ok_or("no note is open: `note.open`, or give `path`")?,
     };
     if vault.active.as_deref() != Some(path.as_path()) {
@@ -220,6 +223,7 @@ pub fn new_note(vault: &mut VaultState, roots: Option<&Roots>, name: &str, text:
         None => root.clone(),
     };
     let target = folder.join(if name.to_ascii_lowercase().ends_with(".md") { name.to_string() } else { format!("{name}.md") });
+    within_vault(vault, roots, &target)?;
     check(roots, &display(&target), Access::Write)?;
     let content = match text {
         Some(text) => text.to_string(),
@@ -239,7 +243,7 @@ pub fn rename_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<
     let root = vault.root.clone().ok_or("no vault is open: run `file.open` first")?;
     check(roots, &display(&root), Access::Write)?;
     let path = match asked {
-        Some(asked) => note_path(vault, asked)?,
+        Some(asked) => reach_note(vault, roots, asked)?,
         None => vault.active.clone().ok_or("no note is open: `note.open`, or give `path`")?,
     };
     if vault.active.as_deref() != Some(path.as_path()) {
@@ -386,6 +390,57 @@ pub(crate) fn note_path(vault: &VaultState, asked: &str) -> Result<PathBuf, Stri
     Err(format!("no note `{text}` in the vault: vault.inspect lists them"))
 }
 
+/// The note a command reaches: [`note_path`], held to the open vault when there are no automation
+/// roots ([`within_vault`]) and to the files the vault tree lists as notes ([`is_note`]).
+pub(crate) fn reach_note(vault: &VaultState, roots: Option<&Roots>, asked: &str) -> Result<PathBuf, String> {
+    let path = note_path(vault, asked)?;
+    within_vault(vault, roots, &path)?;
+    is_note(vault, &path)?;
+    Ok(path)
+}
+
+/// With no automation roots, refuse `path` unless it resolves (links and junctions followed, `..`
+/// applied) inside the open vault; with no vault open, nothing is inside. With roots, the roots
+/// decide ([`check`]): a root outside the vault is the user's consent to reach it.
+fn within_vault(vault: &VaultState, roots: Option<&Roots>, path: &Path) -> Result<(), String> {
+    if roots.is_some() {
+        return Ok(());
+    }
+    let shown = display(path);
+    let root = vault.root.as_deref().ok_or_else(|| format!("no vault is open: run `file.open` first (`{shown}`)"))?;
+    // The suite's own containment check, with the vault as the only root: the same resolution of
+    // links, of `\\?\` and of the drive letter's case as `--automation-read-root` gets.
+    let fence = Roots::new(&[root], &[])?.ok_or("no vault is open: run `file.open` first")?;
+    fence.check(&shown, Access::Read).map_err(|why| {
+        format!(
+            "`{shown}` is outside the open vault `{}` ({why}); without --automation-read-root/--automation-write-root, \
+             automation reaches only the open vault: start the app (or `localnotebook mcp`) with those flags to allow another folder",
+            display(root)
+        )
+    })
+}
+
+/// Refuse what the vault tree would not list as a note: a file that is not `.md`, a dotfile, or a
+/// file in a hidden folder of the vault (`.openobsidian/`, `.git/`). The name checked is the real
+/// one, links followed.
+fn is_note(vault: &VaultState, path: &Path) -> Result<(), String> {
+    let shown = display(path);
+    let real = std::fs::canonicalize(path).map_err(|e| format!("{shown}: {e}"))?;
+    let name = real.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let hidden_folder = vault
+        .root
+        .as_deref()
+        .and_then(|root| std::fs::canonicalize(root).ok())
+        .and_then(|root| {
+            real.strip_prefix(&root).ok().map(|below| below.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.')))
+        })
+        .unwrap_or(false);
+    if name.starts_with('.') || hidden_folder || !localnotebook_vault::is_note_name(&name) {
+        return Err(format!("`{shown}` is not a note: note commands take the `.md` files the vault lists (hidden files and folders are not notes)"));
+    }
+    Ok(())
+}
+
 /// A note's path as replies show it: vault-relative with `/` separators.
 fn relative(vault: &VaultState, path: &Path) -> String {
     match vault.root.as_deref() {
@@ -400,7 +455,8 @@ fn clean(path: &str) -> String {
     text.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(text).trim().to_string()
 }
 
-/// Refuse `path` when it is outside its kind's automation roots (no roots: nothing is confined).
+/// Refuse `path` when it is outside its kind's automation roots. With no roots this passes: the note
+/// commands are held to the open vault by [`within_vault`] instead.
 fn check(roots: Option<&Roots>, path: &str, access: Access) -> Result<(), String> {
     if path.is_empty() {
         return Err("empty path".into());

@@ -161,8 +161,9 @@ fn walk(nodes: &[Node], prefix: &str, files: &mut Vec<NoteFile>) {
     }
 }
 
-/// A file name the tree lists as a note: a Markdown note, and not a dotfile (checked by the caller).
-fn is_note_name(name: &str) -> bool {
+/// A file name the tree lists as a note: a Markdown note (`.md`). The tree also skips dotfiles and
+/// hidden folders; that is checked by the caller.
+pub fn is_note_name(name: &str) -> bool {
     name.len() > 3 && name.ends_with(".md")
 }
 

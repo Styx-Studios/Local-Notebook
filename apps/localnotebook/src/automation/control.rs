@@ -7,7 +7,8 @@
 //! The listener is loopback only (`127.0.0.1`) and exists only while the app is started with
 //! `--control`. A loopback port is **not** authentication: any process of this machine can drive the
 //! window while it is open, as with Local Vector's channel. What the commands may touch is
-//! confined by `--automation-read-root`/`--automation-write-root` when they are given.
+//! confined by `--automation-read-root`/`--automation-write-root` when they are given; without them
+//! the note commands reach only the open vault (`session::within_vault`).
 //!
 //! Requests are answered by the window's own frame ([`Control::pump`]): the listener threads only
 //! queue them, so the commands run with the app's state and the window stays responsive.

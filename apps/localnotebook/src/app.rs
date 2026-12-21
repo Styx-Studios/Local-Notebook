@@ -130,7 +130,7 @@ pub struct LocalApp {
     chat: Chat,
     /// The control channel of `--control PORT` (agents and scripts), when the app was started with it.
     pub(crate) control: Option<crate::automation::control::Control>,
-    /// The automation roots given with `--control` (none: nothing is confined).
+    /// The automation roots given with `--control` (none: the note commands reach only the open vault).
     pub(crate) roots: Option<craft_mcp::automation::Roots>,
     /// A close (or a vault switch) that stopped to say something: the note could not be written, or
     /// its text went somewhere else. See [`closing`].
