@@ -173,6 +173,19 @@ pub fn open_vault(vault: &mut VaultState, roots: Option<&Roots>, mode: &Mode, pa
         return Err(format!("`{}` is not a folder: give the vault's folder", display(&real)));
     }
     let shown = display(&real);
+    if roots.is_none()
+        && let Mode::Live { known_vaults } = mode
+    {
+        // The window's channel answers any local process: without roots it may only reopen a vault
+        // the person opened in the window, never make another folder the vault.
+        let same = |known: &Path| std::fs::canonicalize(known).ok().zip(std::fs::canonicalize(&real).ok()).is_some_and(|(a, b)| a == b);
+        if !vault.root.as_deref().into_iter().chain(known_vaults.iter().map(PathBuf::as_path)).any(same) {
+            return Err(format!(
+                "`{shown}` is not a vault opened in the window: without --automation-read-root/--automation-write-root, the \
+                 control channel reopens only the open vault or the one the app remembers; start the app with those flags to allow another folder"
+            ));
+        }
+    }
     vault.open(real).map_err(|e| format!("{shown}: {e}"))?;
     vault.open_first_note();
     Ok(json!({"state": state(vault)}))
@@ -313,8 +326,21 @@ pub fn export(vault: &mut VaultState, roots: Option<&Roots>, mode: &Mode, note: 
         open_note_checked(vault).map_err(|e| if vault.active.is_none() { "no note is open: `note.open`, or give `note`".to_string() } else { e })?;
     }
     let asked = clean(path);
-    check(roots, &asked, Access::Write)?;
     let target = PathBuf::from(&asked);
+    let extension = target.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase());
+    let (fits, wanted) = match format {
+        Format::Html => (matches!(extension.as_deref(), Some("html" | "htm")), "`.html` or `.htm`"),
+        Format::Pdf => (extension.as_deref() == Some("pdf"), "`.pdf`"),
+    };
+    if !fits {
+        return Err(format!("`{asked}`: a {} export is written to a file with the {wanted} extension", format.id()));
+    }
+    check(roots, &asked, Access::Write)?;
+    if matches!(mode, Mode::Live { .. }) {
+        // The window's channel answers any local process: without roots, the page or PDF (and the
+        // `_attachments/` beside it) goes only into the open vault.
+        within_vault(vault, roots, &target)?;
+    }
     match format {
         Format::Html => {
             let written = crate::app::write_html(vault, &target, crate::i18n::code())?;
@@ -436,6 +462,8 @@ fn within_vault(vault: &VaultState, roots: Option<&Roots>, path: &Path) -> Resul
     }
     let shown = display(path);
     let root = vault.root.as_deref().ok_or_else(|| format!("no vault is open: run `file.open` first (`{shown}`)"))?;
+    std::fs::canonicalize(root)
+        .map_err(|e| format!("the open vault `{}` cannot be reached ({e}): open a vault again with `file.open`", display(root)))?;
     // The suite's own containment check, with the vault as the only root: the same resolution of
     // links, of `\\?\` and of the drive letter's case as `--automation-read-root` gets.
     let fence = Roots::new(&[root], &[])?.ok_or("no vault is open: run `file.open` first")?;
