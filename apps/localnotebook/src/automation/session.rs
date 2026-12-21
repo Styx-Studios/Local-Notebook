@@ -465,6 +465,14 @@ pub(crate) fn reach_note(vault: &VaultState, roots: Option<&Roots>, asked: &str)
     Ok(vault_form(vault, &path))
 }
 
+/// Whether a `note.write` to `asked` (none: the open note) would replace the open note's text, for
+/// the window, which must not write over text that is waiting for the person.
+pub(crate) fn writes_the_open_note(vault: &VaultState, roots: Option<&Roots>, asked: Option<&str>) -> Result<bool, String> {
+    let Some(asked) = asked else { return Ok(true) };
+    let Some(active) = vault.active.as_deref() else { return Ok(false) };
+    Ok(reach_note(vault, roots, asked).map_or(true, |path| path == active))
+}
+
 /// `path` as the vault names it, when it lies inside the open vault: the root as [`VaultState`]
 /// keeps it plus the real path below the real root. A note reached by another name of the same
 /// file (`\\?\C:\…`, an 8.3 short name, a link from outside that leads into the vault) is then the
@@ -957,6 +965,106 @@ mod tests {
     }
 
     #[test]
+    fn a_device_name_is_never_a_note() {
+        let dir = vault("device");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        let before = names(&dir);
+        for name in ["CON", "NUL", "com1", "Aux.md", "lpt9 "] {
+            let e = exec(&mut s, "file.rename", json!({"path": "Alfa", "name": name})).unwrap_err();
+            assert!(e.contains("device name"), "rename {name}: {e}");
+            let e = exec(&mut s, "file.new", json!({"name": name})).unwrap_err();
+            assert!(e.contains("device name"), "new {name}: {e}");
+            assert_eq!(names(&dir), before, "`{name}` left the vault as it was");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_new_note_is_created_under_the_name_it_was_checked_by() {
+        let dir = vault("newname");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        assert_eq!(exec(&mut s, "file.new", json!({"name": "y.md "})).unwrap()["path"], "y.md");
+        assert_eq!(exec(&mut s, "file.new", json!({"name": "x.md"})).unwrap()["path"], "x.md");
+        assert_eq!(exec(&mut s, "file.new", json!({"name": "W.MD"})).unwrap()["path"], "W.md");
+        let e = exec(&mut s, "file.new", json!({"name": "z.md."})).unwrap_err();
+        assert!(e.contains("not a note"), "{e}");
+        let made = names(&dir);
+        for wrong in ["y.md.md", "x.md.md", "W.MD.md", "z.md..md", "z.md."] {
+            assert!(!made.iter().any(|name| name == wrong), "{wrong} in {made:?}");
+        }
+        assert!(dir.join("y.md").is_file() && dir.join("x.md").is_file() && dir.join("W.md").is_file());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_export_is_never_written_to_a_stream() {
+        let dir = vault("stream");
+        std::fs::write(dir.join("existing.txt"), SECRET).expect("file");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        for file in ["existing.txt:x.html", "a:b.html"] {
+            let e = exec(&mut s, "file.export_html", json!({"path": dir.join(file).to_string_lossy()})).unwrap_err();
+            assert!(e.contains("`:`"), "{file}: {e}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("existing.txt")).unwrap(), SECRET);
+        // The drive letter's own colon is not a stream.
+        exec(&mut s, "file.export_html", json!({"path": dir.join("a.html").to_string_lossy()})).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_export_leaves_hidden_files_of_the_vault_out() {
+        let dir = vault("hiddenattach");
+        for (folder, file) in [(".git", "config"), ("", ".env"), ("Pasta/.oculta", "x.png"), (".segredos", "y.png"), ("_attachments", "dentro.png")] {
+            std::fs::create_dir_all(dir.join(folder)).expect("folder");
+            std::fs::write(dir.join(folder).join(file), SECRET).expect("file");
+        }
+        // A folder with a visible name that leads to a hidden one of the vault.
+        if let Err(why) = folder_link(&dir.join(".segredos"), &dir.join("Visivel")) {
+            panic!("could not make a folder link or a junction: {why}");
+        }
+        let text =
+            "# Fotos\n\n![a](.git/config)\n\n![b](.env)\n\n![c](Pasta/.oculta/x.png)\n\n![d](Visivel/y.png)\n\n![e](_attachments/dentro.png)\n";
+        std::fs::write(dir.join("Fotos.md"), text).expect("note");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        exec(&mut s, "note.open", json!({"path": "Fotos"})).unwrap();
+        for hidden in [".git/config", ".env", "Pasta/.oculta/x.png", "Visivel/y.png"] {
+            assert!(s.vault.attachment_bytes(hidden).is_none(), "{hidden}");
+        }
+        assert!(s.vault.attachment_bytes("_attachments/dentro.png").is_some());
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let target = std::env::temp_dir().join(format!("localnotebook-export-hidden-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&target).expect("scratch");
+        let html = exec(&mut s, "file.export_html", json!({"path": target.join("Fotos.html").to_string_lossy()})).unwrap();
+        assert_eq!(html["images"], 1, "{html}");
+        assert_eq!(html["skipped"], 4, "{html}");
+        assert_eq!(names(&target.join("_attachments")), ["dentro.png"]);
+        let pdf = exec(&mut s, "file.export_pdf", json!({"path": target.join("Fotos.pdf").to_string_lossy()})).unwrap();
+        assert_eq!(pdf["skipped"], 4, "{pdf}");
+        std::fs::remove_dir(dir.join("Visivel")).or_else(|_| std::fs::remove_file(dir.join("Visivel"))).ok();
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(target).ok();
+    }
+
+    #[test]
+    fn the_window_hears_why_a_write_was_refused() {
+        let dir = vault("held");
+        let out = outside("held");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        assert_eq!(writes_the_open_note(&s.vault, None, None), Ok(true));
+        assert_eq!(writes_the_open_note(&s.vault, None, Some("Alfa")), Ok(true));
+        assert_eq!(writes_the_open_note(&s.vault, None, Some("Beta")), Ok(false));
+        let e = writes_the_open_note(&s.vault, None, Some(&out.join("Segredo.md").to_string_lossy())).unwrap_err();
+        refused_outside(&e);
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(out).ok();
+    }
+
+    #[test]
     fn a_rename_only_ever_yields_a_note() {
         let dir = vault("renamekind");
         let mut s = Session::new(None);
@@ -964,7 +1072,7 @@ mod tests {
         let before = names(&dir);
         for name in ["x.cmd", "x.", "x. ", ".x.md", "sub/../../y.md", "x:y.md", "Beta.md.bat"] {
             let e = exec(&mut s, "file.rename", json!({"path": "Alfa", "name": name})).unwrap_err();
-            assert!(!e.is_empty(), "{name}");
+            assert!(e.contains("would not be a note"), "{name}: {e}");
             assert_eq!(names(&dir), before, "`{name}` left the vault as it was");
             assert!(dir.join("Alfa.md").is_file(), "`{name}`: the note is still there");
         }

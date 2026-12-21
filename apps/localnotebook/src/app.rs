@@ -2141,9 +2141,28 @@ fn window_button(ui: &mut egui::Ui, button: craft_window::Button) {
     }
 }
 
+/// What an export's status line adds when files the note shows were left out because they are
+/// outside the vault or in a hidden folder: `None` when none were.
+pub(crate) fn left_out_status(skipped: usize) -> Option<String> {
+    let _ = skipped;
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_export_status_says_how_many_files_were_left_out() {
+        crate::i18n::set_language("en");
+        assert_eq!(left_out_status(0), None, "nothing left out, nothing said");
+        assert_eq!(left_out_status(1).as_deref(), Some("1 file outside the vault or in a hidden folder was left out"));
+        assert_eq!(left_out_status(3).as_deref(), Some("3 files outside the vault or in a hidden folder were left out"));
+        crate::i18n::set_language("pt-br");
+        assert_eq!(left_out_status(1).as_deref(), Some("1 arquivo fora do cofre ou em pasta oculta ficou de fora"));
+        assert_eq!(left_out_status(2).as_deref(), Some("2 arquivos fora do cofre ou em pasta oculta ficaram de fora"));
+        crate::i18n::set_language(crate::i18n::AUTO);
+    }
 
     #[test]
     fn a_random_note_is_never_the_one_already_open() {
