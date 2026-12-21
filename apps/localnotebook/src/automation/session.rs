@@ -212,7 +212,7 @@ pub fn read_note(vault: &VaultState, roots: Option<&Roots>, asked: Option<&str>)
 pub fn write_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<&str>, text: &str) -> Result<Value, String> {
     let path = match asked {
         Some(asked) => reach_note(vault, roots, asked)?,
-        None => vault.active.clone().ok_or("no note is open: `note.open`, or give `path`")?,
+        None => open_note_checked(vault)?,
     };
     if vault.active.as_deref() != Some(path.as_path()) {
         // Opening it reads the file first; editing it afterwards is the write.
@@ -247,6 +247,10 @@ pub fn new_note(vault: &mut VaultState, roots: Option<&Roots>, name: &str, text:
     };
     let target = folder.join(if name.to_ascii_lowercase().ends_with(".md") { name.to_string() } else { format!("{name}.md") });
     within_vault(vault, roots, &target)?;
+    let file = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if !note_file_name(&file) || hidden_in_vault(vault, &target) {
+        return Err(not_a_note(&target));
+    }
     check(roots, &display(&target), Access::Write)?;
     let content = match text {
         Some(text) => text.to_string(),
@@ -263,11 +267,12 @@ pub fn rename_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<
     if name.is_empty() {
         return Err("`name` is empty: a rename needs a name".into());
     }
+    renamed_file_name(name)?;
     let root = vault.root.clone().ok_or("no vault is open: run `file.open` first")?;
     check(roots, &display(&root), Access::Write)?;
     let path = match asked {
         Some(asked) => reach_note(vault, roots, asked)?,
-        None => vault.active.clone().ok_or("no note is open: `note.open`, or give `path`")?,
+        None => open_note_checked(vault)?,
     };
     if vault.active.as_deref() != Some(path.as_path()) {
         check(roots, &display(&path), Access::Read)?;
@@ -292,7 +297,7 @@ pub fn rename_note(vault: &mut VaultState, roots: Option<&Roots>, asked: Option<
 
 /// Write the open note (`file.save`); a note nobody edited is not written again.
 pub fn save(vault: &mut VaultState, roots: Option<&Roots>) -> Result<Value, String> {
-    let path = vault.active.clone().ok_or("no note is open: `note.open` first")?;
+    let path = open_note_checked(vault)?;
     check(roots, &display(&path), Access::Write)?;
     if let crate::vault_state::Saved::Conflict(copy) = vault.save().map_err(|e| format!("{}: {e}", display(&path)))? {
         return Err(format!("`{}` changed on disk; the unsaved text was written to `{}` instead", display(&path), display(&copy)));
@@ -304,8 +309,8 @@ pub fn save(vault: &mut VaultState, roots: Option<&Roots>) -> Result<Value, Stri
 pub fn export(vault: &mut VaultState, roots: Option<&Roots>, mode: &Mode, note: Option<&str>, path: &str, format: Format) -> Result<Value, String> {
     if let Some(note) = note {
         open_note(vault, roots, note)?;
-    } else if vault.active.is_none() {
-        return Err("no note is open: `note.open`, or give `note`".into());
+    } else {
+        open_note_checked(vault).map_err(|e| if vault.active.is_none() { "no note is open: `note.open`, or give `note`".to_string() } else { e })?;
     }
     let asked = clean(path);
     check(roots, &asked, Access::Write)?;
@@ -447,21 +452,79 @@ fn within_vault(vault: &VaultState, roots: Option<&Roots>, path: &Path) -> Resul
 /// file in a hidden folder of the vault (`.openobsidian/`, `.git/`). The name checked is the real
 /// one, links followed.
 fn is_note(vault: &VaultState, path: &Path) -> Result<(), String> {
-    let shown = display(path);
-    let real = std::fs::canonicalize(path).map_err(|e| format!("{shown}: {e}"))?;
+    let real = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", display(path)))?;
     let name = real.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let hidden_folder = vault
-        .root
-        .as_deref()
-        .and_then(|root| std::fs::canonicalize(root).ok())
-        .and_then(|root| {
-            real.strip_prefix(&root).ok().map(|below| below.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.')))
-        })
-        .unwrap_or(false);
-    if name.starts_with('.') || hidden_folder || !localnotebook_vault::is_note_name(&name) {
-        return Err(format!("`{shown}` is not a note: note commands take the `.md` files the vault lists (hidden files and folders are not notes)"));
+    if !note_file_name(&name) || hidden_in_vault(vault, &real) {
+        return Err(not_a_note(path));
     }
     Ok(())
+}
+
+/// The open note, when it is still a note ([`is_note`]): a command without `path` writes it.
+fn open_note_checked(vault: &VaultState) -> Result<PathBuf, String> {
+    let path = vault.active.clone().ok_or("no note is open: `note.open`, or give `path`")?;
+    is_note(vault, &path)?;
+    Ok(path)
+}
+
+fn not_a_note(path: &Path) -> String {
+    format!("`{}` is not a note: note commands take the `.md` files the vault lists (hidden files and folders are not notes)", display(path))
+}
+
+/// A file name the vault tree lists as a note: `.md`, not hidden, with nothing Windows would trim
+/// or read as a stream (a trailing dot or space, a `:`) and no folder in it.
+fn note_file_name(name: &str) -> bool {
+    !name.starts_with('.') && !name.ends_with(['.', ' ']) && !name.contains([':', '/', '\\']) && localnotebook_vault::is_note_name(name)
+}
+
+/// The file a rename to `name` yields, when it is a note in the same folder: the move keeps the
+/// `.md` of a name without an extension (`Delta` → `Delta.md`) and takes the extension of one that
+/// has it, so `x.cmd`, `x.` or `.x.md` would not be notes.
+fn renamed_file_name(name: &str) -> Result<String, String> {
+    let file = if Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.md") };
+    if name.contains("..") || !note_file_name(&file) {
+        return Err(format!(
+            "`{name}` would not be a note: a rename keeps the note a `.md` file in its own folder (no folder separators, \
+             no leading dot, no trailing dot or space; a name with a dot needs `.md` at the end)"
+        ));
+    }
+    Ok(file)
+}
+
+/// Whether `path`, links followed as far as it exists, lies in a hidden folder of the open vault
+/// (or is a hidden file there), or climbs with a `..` that could not be resolved.
+fn hidden_in_vault(vault: &VaultState, path: &Path) -> bool {
+    let Some(root) = vault.root.as_deref().and_then(|root| std::fs::canonicalize(root).ok()) else { return false };
+    let real = real_path(path);
+    match real.strip_prefix(&root) {
+        Ok(below) => below.components().any(|part| match part {
+            std::path::Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+            std::path::Component::ParentDir => true,
+            _ => false,
+        }),
+        Err(_) => false,
+    }
+}
+
+/// `path` made absolute, its links followed as far as it exists, the names below that appended as
+/// given (a note about to be created does not exist yet).
+fn real_path(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut missing = Vec::new();
+    let mut at = absolute.as_path();
+    loop {
+        if let Ok(mut found) = std::fs::canonicalize(at) {
+            found.extend(missing.iter().rev());
+            return found;
+        }
+        match (at.file_name(), at.parent()) {
+            (Some(name), Some(parent)) => {
+                missing.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return absolute,
+        }
+    }
 }
 
 /// A note's path as replies show it: vault-relative with `/` separators.
