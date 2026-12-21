@@ -901,6 +901,46 @@ mod tests {
     }
 
     #[test]
+    fn a_note_reached_by_an_alias_of_the_vault_answers_in_the_vault_form() {
+        let dir = vault("alias");
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let alias = std::env::temp_dir().join(format!("localnotebook-alias-{}-{nanos}", std::process::id()));
+        // A link outside the vault that leads into it: a junction on Windows (no privilege needed).
+        if let Err(why) = folder_link(&dir, &alias) {
+            panic!("could not make a folder link or a junction: {why}");
+        }
+        let mut asked = vec![alias.join("Pasta").join("Beta.md").to_string_lossy().into_owned()];
+        if cfg!(windows) {
+            let real = std::fs::canonicalize(dir.join("Pasta").join("Beta.md")).unwrap();
+            let verbatim = real.to_string_lossy().into_owned();
+            assert!(verbatim.starts_with(r"\\?\"), "{verbatim}");
+            asked.push(verbatim);
+        }
+        for (n, path) in asked.iter().enumerate() {
+            let mut s = Session::new(None);
+            exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+            assert_eq!(exec(&mut s, "note.read", json!({"path": path})).unwrap()["path"], "Pasta/Beta.md", "{path}");
+            let opened = exec(&mut s, "note.open", json!({"path": path})).unwrap();
+            assert_eq!(opened["path"], "Pasta/Beta.md", "{path}");
+            assert_eq!(opened["state"]["active"], "Pasta/Beta.md", "{path}");
+            assert_eq!(s.vault.active.as_deref(), s.vault.files.iter().find(|f| f.relative_path == "Pasta/Beta.md").map(|f| f.path.as_path()));
+            let text = format!("# Beta\n\napelido {n}\n");
+            let written = exec(&mut s, "note.write", json!({"path": path, "text": text})).unwrap();
+            assert_eq!(written["path"], "Pasta/Beta.md", "{path}");
+            assert_eq!(written["state"]["active"], "Pasta/Beta.md", "{path}");
+            assert_eq!(std::fs::read_to_string(dir.join("Pasta").join("Beta.md")).unwrap(), text, "the vault's own file was written");
+        }
+        // A new note in a folder named through the alias lands in the vault form too.
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        let made = exec(&mut s, "file.new", json!({"name": "Gama", "folder": alias.join("Pasta").to_string_lossy()})).unwrap();
+        assert_eq!(made["path"], "Pasta/Gama.md", "{made}");
+        assert_eq!(made["state"]["active"], "Pasta/Gama.md", "{made}");
+        std::fs::remove_dir(&alias).or_else(|_| std::fs::remove_file(&alias)).ok();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_rename_only_ever_yields_a_note() {
         let dir = vault("renamekind");
         let mut s = Session::new(None);
