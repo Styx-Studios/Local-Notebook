@@ -7,13 +7,23 @@
 //! same code the sidebar, the editor, the search panel and the diagnostics window use — the same
 //! atomic writes, link rewriting and schedule reconciliation included.
 //!
-//! **Deny by default.** With `--automation-read-root`/`--automation-write-root`, every vault and
-//! note a command opens, reads, writes, renames or exports goes through
-//! [`craft_mcp::automation::Roots`]; a kind left out grants none of its access. With no roots at
-//! all, the note commands reach only the open vault ([`reach_note`], [`within_vault`]): a path that
-//! resolves outside it, links followed, is refused. Either way, `note.*` and `file.rename` take only
-//! what the vault tree lists as a note. Not confined without roots: `file.open` (any folder can become
-//! the vault) and the export destination.
+//! What a command may reach depends on the roots and on who drives it ([`Mode`]):
+//!
+//! - **In every mode, roots or not**, a note is what the vault tree lists: a `.md` file, not hidden,
+//!   in no hidden folder of the vault, with no trailing dot or space and no `:` ([`is_note`]).
+//!   `note.*`, `file.rename`, `file.save` and the exports take only that (the open note is checked
+//!   again before a command without `path` writes it); `file.new` and `file.rename` only ever make
+//!   that. An export carries only the pictures inside the vault (the others are counted as
+//!   `skipped`) and is written only under its format's extension (`.html`/`.htm`, `.pdf`).
+//! - **With `--automation-read-root`/`--automation-write-root`**, every vault and note a command
+//!   opens, reads, writes, renames or exports goes through [`craft_mcp::automation::Roots`]; a kind
+//!   left out grants none of its access, and a root outside the vault is the person's consent.
+//! - **Without roots, in every mode**, the note paths (absolute, relative with `..`, a bare name, the
+//!   `folder` of `file.new`) reach only the open vault, links followed ([`within_vault`]).
+//! - **Without roots, in the window's channel** ([`Mode::Live`]) also: `file.open` reopens only the
+//!   open vault or the one the app remembers, and an export is written only inside the open vault.
+//!   Headless (`mcp`, `run --script`, the person's own process) any folder opens as the vault and an
+//!   export goes anywhere.
 
 use std::path::{Path, PathBuf};
 

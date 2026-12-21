@@ -93,7 +93,12 @@ pub fn params(id: &str) -> Value {
         "The note (a `.md` file the vault lists): a vault-relative path (`Pasta/Nota.md`), a note name, or an absolute path inside the open vault (another folder only with --automation-read-root/--automation-write-root)",
     );
     match id {
-        "file.open" => required(only(json!({"path": text("The vault folder to open")})), &["path"]),
+        "file.open" => required(
+            only(
+                json!({"path": text("The vault folder to open (from the window's channel without automation roots: the open vault or the one the app remembers)")}),
+            ),
+            &["path"],
+        ),
         "file.new" => required(
             only(json!({
                 "name": text("Name of the new note (without `.md`; the app adds it)"),
@@ -103,9 +108,12 @@ pub fn params(id: &str) -> Value {
             &["name"],
         ),
         "file.rename" => required(only(json!({ "path": note, "name": text("The new note name (without `.md`)") })), &["name"]),
-        "file.export_html" | "file.export_pdf" => {
-            required(only(json!({"path": text("File to write the export to (the format is the command's)"), "note": note})), &["path"])
-        }
+        "file.export_html" | "file.export_pdf" => required(
+            only(
+                json!({"path": text("File to write the export to, with the format's extension (`.html`/`.htm` or `.pdf`); from the window's channel without automation roots, inside the open vault"), "note": note}),
+            ),
+            &["path"],
+        ),
         "note.open" => required(only(json!({"path": note})), &["path"]),
         "note.read" => only(json!({"path": note})),
         "note.write" => {

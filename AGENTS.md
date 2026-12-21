@@ -117,15 +117,22 @@ Live mode: `localnotebook --control PORT` opens the JSON channel on `127.0.0.1` 
 refused before connecting). `--automation-read-root DIR`/`--automation-write-root DIR`
 (repeatable, `--flag=DIR`) confine the files the commands open, read, write and export
 (rename needs write access to the whole vault: it can rewrite any note); a kind without a root does not
-grant any of that access. With no flag at all, the note commands (`note.open`, `note.read`, `note.write`,
-`file.rename`, the `note` of `file.export_*` and the `folder` of `file.new`) reach only the open vault:
-every path, absolute, relative with `..` or a bare name, is resolved with its links followed and refused
-when it lands outside the vault, and an absolute path with no vault open is refused too. A root outside
-the vault is the user's consent to reach it. Under any flags, `note.*` and `file.rename` take only what
-the vault tree lists as a note (a `.md` file, not hidden, in no hidden folder of the vault). Not confined
-without flags: `file.open` (any folder can become the vault) and the export destination. With an app
-running, the flags go to the app. All three paths have tests in `tests/agent_native.rs`; the confinement
-is tested in `src/automation/session.rs`.
+grant any of that access, and a root outside the vault is the user's consent to reach it. What holds by
+mode (`Mode` in `src/automation/session.rs`, where the rules and their tests live):
+- **Every mode, flags or not:** a note is what the vault tree lists (a `.md` file, not hidden, in no hidden
+  folder of the vault, no trailing dot or space, no `:`). `note.*`, `file.rename`, `file.save` and the
+  exports take only that, the open note included; `file.new` and `file.rename` only ever make that. An
+  export is written only under its format's extension (`.html`/`.htm`, `.pdf`) and carries only the
+  pictures inside the vault (the result counts the others as `skipped`; the menu's export does the same).
+- **No flag, every mode:** the note paths (`note.*`, `file.rename`, the `note` of `file.export_*`, the
+  `folder` of `file.new`; absolute, relative with `..` or a bare name) are resolved with their links
+  followed and refused outside the open vault; an absolute path with no vault open is refused too.
+- **No flag, the window's channel (`--control`):** `file.open` reopens only the open vault or the one the
+  app remembers, and the export destination must be inside the open vault.
+- **No flag, headless (`mcp`, `run --script`):** any folder opens as the vault and an export goes anywhere.
+- Still open: the channel has no token (any local process that reaches the port drives the window), and
+  the reading view shows a picture from outside the vault. With an app running, the flags go to the app.
+  All three paths have tests in `tests/agent_native.rs`.
 
 ## Upstream and the `C:\Dev\storytold` folder
 
