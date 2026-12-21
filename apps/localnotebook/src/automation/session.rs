@@ -20,6 +20,8 @@
 //!   left out grants none of its access, and a root outside the vault is the person's consent.
 //! - **Without roots, in every mode**, the note paths (absolute, relative with `..`, a bare name, the
 //!   `folder` of `file.new`) reach only the open vault, links followed ([`within_vault`]).
+//! - **In every mode**, a note or folder inside the vault reached by another name (`\\?\`, a short
+//!   name, a link from outside into it) is used under the vault's own path ([`vault_form`]).
 //! - **Without roots, in the window's channel** ([`Mode::Live`]) also: `file.open` reopens only the
 //!   open vault or the one the app remembers, and an export is written only inside the open vault.
 //!   Headless (`mcp`, `run --script`, the person's own process) any folder opens as the vault and an
@@ -265,7 +267,7 @@ pub fn new_note(vault: &mut VaultState, roots: Option<&Roots>, name: &str, text:
     }
     let root = vault.root.clone().ok_or("no vault is open: run `file.open` first")?;
     let folder = match folder {
-        Some(folder) => root.join(clean(folder)),
+        Some(folder) => vault_form(vault, &root.join(clean(folder))),
         None => root.clone(),
     };
     let target = folder.join(if name.to_ascii_lowercase().ends_with(".md") { name.to_string() } else { format!("{name}.md") });
@@ -460,7 +462,21 @@ pub(crate) fn reach_note(vault: &VaultState, roots: Option<&Roots>, asked: &str)
     let path = note_path(vault, asked)?;
     within_vault(vault, roots, &path)?;
     is_note(vault, &path)?;
-    Ok(path)
+    Ok(vault_form(vault, &path))
+}
+
+/// `path` as the vault names it, when it lies inside the open vault: the root as [`VaultState`]
+/// keeps it plus the real path below the real root. A note reached by another name of the same
+/// file (`\\?\C:\…`, an 8.3 short name, a link from outside that leads into the vault) is then the
+/// note the tree, the editor and the replies know. A path outside the vault (reached through the
+/// roots) stays as given.
+fn vault_form(vault: &VaultState, path: &Path) -> PathBuf {
+    let Some(root) = vault.root.as_deref() else { return path.to_path_buf() };
+    let Ok(real_root) = std::fs::canonicalize(root) else { return path.to_path_buf() };
+    match real_path(path).strip_prefix(&real_root) {
+        Ok(below) => root.join(below),
+        Err(_) => path.to_path_buf(),
+    }
 }
 
 /// With no automation roots, refuse `path` unless it resolves (links and junctions followed, `..`

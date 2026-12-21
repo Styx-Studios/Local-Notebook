@@ -126,7 +126,9 @@ impl LocalApp {
     fn writes_the_open_note(&self, asked: Option<&str>) -> bool {
         let Some(asked) = asked else { return true };
         let Some(active) = self.vault.active.as_deref() else { return false };
-        session::note_path(&self.vault, asked).map_or(true, |path| path == active)
+        // The same path the write will take: an alias of the open note (`\\?\`, a short name, a link
+        // into the vault) is the open note.
+        session::reach_note(&self.vault, self.roots.as_ref(), asked).map_or(true, |path| path == active)
     }
 
     /// Run `f` on the app's vault with the automation roots in hand: the fields are borrowed apart
