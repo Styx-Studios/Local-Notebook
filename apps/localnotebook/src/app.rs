@@ -97,7 +97,7 @@ pub struct LocalApp {
     help_open: bool,
     /// The `language` setting: [`i18n::AUTO`] or a code from [`i18n::LANGUAGES`].
     language: String,
-    prefs: Prefs,
+    pub(crate) prefs: Prefs,
     pub(crate) vault: VaultState,
     /// The pictures the reading view has decoded (`![[foto.png]]`).
     images: Images,

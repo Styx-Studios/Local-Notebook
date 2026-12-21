@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::LocalApp;
 use crate::automation::catalogue;
-use crate::automation::session::{self, Format};
+use crate::automation::session::{self, Format, Mode};
 use crate::vault_state::VaultState;
 
 impl LocalApp {
@@ -57,10 +57,13 @@ impl LocalApp {
             return Err(format!("unknown command `{id}`: command_list lists what this app has"));
         }
         let args = catalogue::arguments(id, params)?;
+        // The channel answers any process that reaches the port: the decisions that depend on who
+        // drives the commands are the live ones.
+        let mode = Mode::Live { known_vaults: self.prefs.last_vault.iter().cloned().collect() };
         match id {
             "file.open" => {
                 let path = arg(&args, id, "path")?;
-                let out = self.vault_with(|vault, roots| session::open_vault(vault, roots, path))?;
+                let out = self.vault_with(|vault, roots| session::open_vault(vault, roots, &mode, path))?;
                 // The window's own open also watches the folder and remembers it.
                 self.after_open_vault();
                 Ok(out)
@@ -76,11 +79,11 @@ impl LocalApp {
             "file.save" => self.vault_with(session::save),
             "file.export_html" => {
                 let (note, path) = (opt(&args, "note"), arg(&args, id, "path")?);
-                self.vault_with(|vault, roots| session::export(vault, roots, note, path, Format::Html))
+                self.vault_with(|vault, roots| session::export(vault, roots, &mode, note, path, Format::Html))
             }
             "file.export_pdf" => {
                 let (note, path) = (opt(&args, "note"), arg(&args, id, "path")?);
-                self.vault_with(|vault, roots| session::export(vault, roots, note, path, Format::Pdf))
+                self.vault_with(|vault, roots| session::export(vault, roots, &mode, note, path, Format::Pdf))
             }
             "note.open" => {
                 let path = arg(&args, id, "path")?;

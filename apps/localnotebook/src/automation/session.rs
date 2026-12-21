@@ -33,11 +33,33 @@ pub const SEARCH_DEFAULT: u64 = 50;
 pub struct Session {
     vault: VaultState,
     roots: Option<Roots>,
+    mode: Mode,
+}
+
+/// Who drives the commands. Without automation roots, where a command may reach depends on it: the
+/// headless server and `run --script` are the person's own process, while the window's control
+/// channel answers any process of the machine that reaches its port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// `localnotebook mcp` (headless) and `run --script`.
+    Headless,
+    /// The running window's control channel (`--control PORT`).
+    Live {
+        /// The vaults the person opened in the window (the one the app remembers).
+        known_vaults: Vec<PathBuf>,
+    },
 }
 
 impl Session {
     pub fn new(roots: Option<Roots>) -> Self {
-        Self { vault: VaultState::default(), roots }
+        Self { vault: VaultState::default(), roots, mode: Mode::Headless }
+    }
+
+    /// A session that decides as the window's control channel does, for the tests of those
+    /// decisions (the window itself needs a frame to run them).
+    #[cfg(test)]
+    pub fn live(roots: Option<Roots>, known_vaults: Vec<PathBuf>) -> Self {
+        Self { vault: VaultState::default(), roots, mode: Mode::Live { known_vaults } }
     }
 
     /// Where this session's calls go, for the MCP server's instructions.
@@ -88,13 +110,14 @@ impl Session {
         let optional = |key: &str| args.get(key).and_then(Value::as_str);
         let vault = &mut self.vault;
         let roots = self.roots.as_ref();
+        let mode = &self.mode;
         match id {
-            "file.open" => open_vault(vault, roots, text("path")?),
+            "file.open" => open_vault(vault, roots, mode, text("path")?),
             "file.new" => new_note(vault, roots, text("name")?, optional("text"), optional("folder")),
             "file.rename" => rename_note(vault, roots, optional("path"), text("name")?),
             "file.save" => save(vault, roots),
-            "file.export_html" => export(vault, roots, optional("note"), text("path")?, Format::Html),
-            "file.export_pdf" => export(vault, roots, optional("note"), text("path")?, Format::Pdf),
+            "file.export_html" => export(vault, roots, mode, optional("note"), text("path")?, Format::Html),
+            "file.export_pdf" => export(vault, roots, mode, optional("note"), text("path")?, Format::Pdf),
             "note.open" => open_note(vault, roots, text("path")?),
             "note.read" => read_note(vault, roots, optional("path")),
             "note.write" => write_note(vault, roots, optional("path"), text("text")?),
@@ -142,7 +165,7 @@ pub fn state(vault: &VaultState) -> Value {
 }
 
 /// Open a vault (`file.open`): scans the tree, reads every note and builds the index.
-pub fn open_vault(vault: &mut VaultState, roots: Option<&Roots>, path: &str) -> Result<Value, String> {
+pub fn open_vault(vault: &mut VaultState, roots: Option<&Roots>, mode: &Mode, path: &str) -> Result<Value, String> {
     let asked = clean(path);
     check(roots, &asked, Access::Read)?;
     let real = resolve(&asked)?;
@@ -278,7 +301,7 @@ pub fn save(vault: &mut VaultState, roots: Option<&Roots>) -> Result<Value, Stri
 }
 
 /// Write the open note as HTML or PDF (`file.export_html` / `file.export_pdf`).
-pub fn export(vault: &mut VaultState, roots: Option<&Roots>, note: Option<&str>, path: &str, format: Format) -> Result<Value, String> {
+pub fn export(vault: &mut VaultState, roots: Option<&Roots>, mode: &Mode, note: Option<&str>, path: &str, format: Format) -> Result<Value, String> {
     if let Some(note) = note {
         open_note(vault, roots, note)?;
     } else if vault.active.is_none() {
@@ -729,11 +752,10 @@ mod tests {
         let dir = vault("link");
         let out = outside("link");
         let link = dir.join("Fora");
+        // A junction needs no privilege on Windows, and a symbolic link none on Unix: a link that
+        // cannot be made is a failure of the test, not a reason to skip it.
         if let Err(why) = folder_link(&out, &link) {
-            eprintln!("skipped: this account cannot make a folder link or a junction ({why})");
-            std::fs::remove_dir_all(dir).ok();
-            std::fs::remove_dir_all(out).ok();
-            return;
+            panic!("could not make a folder link or a junction: {why}");
         }
         let mut s = Session::new(None);
         exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
@@ -768,6 +790,226 @@ mod tests {
         assert!(out.join("Gama.md").is_file());
         std::fs::remove_dir_all(inside).ok();
         std::fs::remove_dir_all(out).ok();
+    }
+
+    /// The vault's files, names only, for "nothing else appeared" checks.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut found: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_rename_only_ever_yields_a_note() {
+        let dir = vault("renamekind");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        let before = names(&dir);
+        for name in ["x.cmd", "x.", "x. ", ".x.md", "sub/../../y.md", "x:y.md", "Beta.md.bat"] {
+            let e = exec(&mut s, "file.rename", json!({"path": "Alfa", "name": name})).unwrap_err();
+            assert!(!e.is_empty(), "{name}");
+            assert_eq!(names(&dir), before, "`{name}` left the vault as it was");
+            assert!(dir.join("Alfa.md").is_file(), "`{name}`: the note is still there");
+        }
+        // The same with roots: what a note is does not depend on them.
+        let roots = Roots::new(&[dir.as_path()], &[dir.as_path()]).unwrap().unwrap();
+        let mut rooted = Session::new(Some(roots));
+        exec(&mut rooted, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        assert!(exec(&mut rooted, "file.rename", json!({"path": "Alfa", "name": "a.cmd"})).is_err());
+        assert_eq!(names(&dir), before);
+
+        // A rename that yields a note still works, by name and by `.md` name, links rewritten.
+        let renamed = exec(&mut s, "file.rename", json!({"path": "Beta", "name": "Delta"})).unwrap();
+        assert_eq!(renamed["links"], 1, "{renamed}");
+        assert!(std::fs::read_to_string(dir.join("Alfa.md")).unwrap().contains("[[Delta]]"));
+        let renamed = exec(&mut s, "file.rename", json!({"path": "Pasta/Delta.md", "name": "Epsilon.md"})).unwrap();
+        assert_eq!(renamed["links"], 1, "{renamed}");
+        assert!(std::fs::read_to_string(dir.join("Alfa.md")).unwrap().contains("[[Epsilon]]"));
+        assert!(dir.join("Pasta").join("Epsilon.md").is_file());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_new_note_never_lands_in_a_hidden_place() {
+        let dir = vault("newhidden");
+        std::fs::create_dir_all(dir.join(".git").join("hooks")).expect("folder");
+        let roots = Roots::new(&[dir.as_path()], &[dir.as_path()]).unwrap().unwrap();
+        for mut s in [Session::new(None), Session::new(Some(roots))] {
+            exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+            for (name, folder) in [("pre-commit", Some(".git/hooks")), ("x", Some(".openobsidian")), ("x", Some("Pasta/.oculta")), (".oculta", None)]
+            {
+                let mut params = json!({"name": name, "text": "echo pwned\n"});
+                if let Some(folder) = folder {
+                    params["folder"] = json!(folder);
+                }
+                let e = exec(&mut s, "file.new", params).unwrap_err();
+                assert!(e.contains("not a note"), "{name} in {folder:?}: {e}");
+            }
+            // The hidden folder's real path, absolute, is refused the same way.
+            let absolute = dir.join(".git").join("hooks").to_string_lossy().to_string();
+            assert!(exec(&mut s, "file.new", json!({"name": "pre-commit", "folder": absolute})).unwrap_err().contains("not a note"));
+        }
+        assert!(names(&dir.join(".git").join("hooks")).is_empty(), "nothing was written to the hooks");
+        assert!(!dir.join(".openobsidian").join("x.md").exists());
+        assert!(!dir.join(".oculta.md").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_open_note_is_checked_again_before_it_is_written() {
+        let dir = vault("activekind");
+        std::fs::write(dir.join("lista.txt"), SECRET).expect("file");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        // However the open file came to be something the tree does not list, it is not written.
+        s.vault.open_note(&dir.join("lista.txt"));
+        assert_eq!(s.vault.active.as_deref(), Some(dir.join("lista.txt").as_path()));
+        for (id, params) in [
+            ("note.write", json!({"text": "trocado\n"})),
+            ("file.rename", json!({"name": "Outra"})),
+            ("file.save", json!({})),
+            ("file.export_html", json!({"path": dir.join("a.html").to_string_lossy()})),
+        ] {
+            let e = exec(&mut s, id, params).unwrap_err();
+            assert!(e.contains("not a note"), "{id}: {e}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("lista.txt")).unwrap(), SECRET);
+        assert!(!dir.join("a.html").exists() && !dir.join("Outra.txt").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_export_takes_only_the_attachments_inside_the_vault() {
+        let dir = vault("attach");
+        let out = outside("attach");
+        std::fs::create_dir_all(dir.join("_attachments")).expect("folder");
+        std::fs::write(dir.join("_attachments").join("dentro.png"), b"inside").expect("image");
+        std::fs::write(out.join("perfil2.txt"), SECRET).expect("file");
+        std::fs::write(out.join("perfil3.txt"), SECRET).expect("file");
+        if let Err(why) = folder_link(&out, &dir.join("Fora")) {
+            panic!("could not make a folder link or a junction: {why}");
+        }
+        let name = out.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let absolute = out.join("perfil2.txt").to_string_lossy().replace('\\', "/");
+        let text = format!("# Fotos\n\n![a](_attachments/dentro.png)\n\n![b](../{name}/perfil.txt)\n\n![c]({absolute})\n\n![d](Fora/perfil3.txt)\n");
+        std::fs::write(dir.join("Fotos.md"), &text).expect("note");
+        // An absolute destination is a file path on Windows only (elsewhere it reads as vault-relative
+        // and is simply not found).
+        let outside_found = if cfg!(windows) { 3 } else { 2 };
+
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        exec(&mut s, "note.open", json!({"path": "Fotos"})).unwrap();
+        // The PDF export reads its pictures through `attachment_bytes`: the outside ones are not read.
+        assert!(s.vault.attachment_bytes("_attachments/dentro.png").is_some());
+        assert!(s.vault.attachment_bytes(&format!("../{name}/perfil.txt")).is_none());
+        assert!(s.vault.attachment_bytes("Fora/perfil3.txt").is_none());
+        if cfg!(windows) {
+            assert!(s.vault.attachment_bytes(&absolute).is_none());
+        }
+
+        let target = std::env::temp_dir().join(format!("localnotebook-export-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&target).expect("scratch");
+        let html = exec(&mut s, "file.export_html", json!({"path": target.join("Fotos.html").to_string_lossy()})).unwrap();
+        assert_eq!(html["images"], 1, "{html}");
+        assert_eq!(html["skipped"], outside_found, "{html}");
+        assert_eq!(names(&target.join("_attachments")), ["dentro.png"]);
+        let pdf = exec(&mut s, "file.export_pdf", json!({"path": target.join("Fotos.pdf").to_string_lossy()})).unwrap();
+        assert_eq!(pdf["skipped"], outside_found, "{pdf}");
+        std::fs::remove_dir(dir.join("Fora")).or_else(|_| std::fs::remove_file(dir.join("Fora"))).ok();
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(out).ok();
+        std::fs::remove_dir_all(target).ok();
+    }
+
+    #[test]
+    fn an_export_is_written_only_under_its_own_extension() {
+        let dir = vault("exportkind");
+        std::fs::write(dir.join("perfil.txt"), SECRET).expect("file");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        for (id, file) in [("file.export_html", "perfil.txt"), ("file.export_html", "a.pdf"), ("file.export_pdf", "a.html"), ("file.export_pdf", "a")]
+        {
+            let e = exec(&mut s, id, json!({"path": dir.join(file).to_string_lossy()})).unwrap_err();
+            assert!(e.contains("extension"), "{id} {file}: {e}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("perfil.txt")).unwrap(), SECRET);
+        assert!(!dir.join("a.pdf").exists() && !dir.join("a.html").exists() && !dir.join("a").exists());
+        exec(&mut s, "file.export_html", json!({"path": dir.join("a.HTM").to_string_lossy()})).unwrap();
+        exec(&mut s, "file.export_pdf", json!({"path": dir.join("a.pdf").to_string_lossy()})).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn live_without_roots_exports_only_inside_the_vault() {
+        let dir = vault("liveexport");
+        let out = outside("liveexport");
+        let mut s = Session::live(None, vec![dir.clone()]);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        refused_outside(&exec(&mut s, "file.export_html", json!({"path": out.join("a.html").to_string_lossy()})).unwrap_err());
+        refused_outside(&exec(&mut s, "file.export_pdf", json!({"path": out.join("a.pdf").to_string_lossy()})).unwrap_err());
+        assert_eq!(names(&out), ["Segredo.md", "perfil.txt"]);
+        exec(&mut s, "file.export_html", json!({"path": dir.join("a.html").to_string_lossy()})).unwrap();
+
+        // With roots, the roots decide; headless without roots, the destination is free.
+        let roots = Roots::new(&[dir.as_path(), out.as_path()], &[dir.as_path(), out.as_path()]).unwrap().unwrap();
+        let mut rooted = Session::live(Some(roots), vec![]);
+        exec(&mut rooted, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        exec(&mut rooted, "file.export_html", json!({"path": out.join("a.html").to_string_lossy()})).unwrap();
+        let mut headless = Session::new(None);
+        exec(&mut headless, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        exec(&mut headless, "file.export_html", json!({"path": out.join("b.html").to_string_lossy()})).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(out).ok();
+    }
+
+    #[test]
+    fn live_without_roots_opens_only_a_vault_the_person_opened() {
+        let dir = vault("liveopen");
+        let other = vault("liveother");
+        std::fs::create_dir_all(other.join(".oculta")).expect("folder");
+        let mut s = Session::live(None, vec![dir.clone()]);
+        for folder in [other.clone(), other.join(".oculta")] {
+            let e = exec(&mut s, "file.open", json!({"path": folder.to_string_lossy()})).unwrap_err();
+            assert!(e.contains("not a vault opened in the window") && e.contains("--automation-read-root"), "{e}");
+        }
+        assert!(s.vault.root.is_none(), "no vault was opened");
+        // The vault the app remembers, and the one already open, are taken.
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        let mut empty = Session::live(None, vec![]);
+        assert!(exec(&mut empty, "file.open", json!({"path": dir.to_string_lossy()})).is_err(), "nothing known, nothing open");
+
+        // With roots, the roots decide; headless, any folder opens as before.
+        let roots = Roots::new(&[other.as_path()], &[]).unwrap().unwrap();
+        let mut rooted = Session::live(Some(roots), vec![]);
+        exec(&mut rooted, "file.open", json!({"path": other.to_string_lossy()})).unwrap();
+        let mut headless = Session::new(None);
+        exec(&mut headless, "file.open", json!({"path": other.to_string_lossy()})).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        std::fs::remove_dir_all(other).ok();
+    }
+
+    #[test]
+    fn with_roots_a_text_file_in_a_root_is_not_a_note() {
+        let dir = vault("rootstxt");
+        std::fs::write(dir.join("lista.txt"), SECRET).expect("file");
+        let roots = Roots::new(&[dir.as_path()], &[dir.as_path()]).unwrap().unwrap();
+        let mut s = Session::new(Some(roots));
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        let e = exec(&mut s, "note.read", json!({"path": dir.join("lista.txt").to_string_lossy()})).unwrap_err();
+        assert!(e.contains("not a note"), "{e}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_vault_that_vanished_is_named_as_the_vault() {
+        let dir = vault("vanished");
+        let mut s = Session::new(None);
+        exec(&mut s, "file.open", json!({"path": dir.to_string_lossy()})).unwrap();
+        std::fs::remove_dir_all(&dir).expect("remove");
+        let e = exec(&mut s, "note.read", json!({"path": dir.join("Alfa.md").to_string_lossy()})).unwrap_err();
+        assert!(e.contains("open vault") && !e.contains("automation read root"), "{e}");
     }
 
     #[test]
