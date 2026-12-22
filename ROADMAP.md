@@ -128,6 +128,14 @@ list what changed in each version.
   the reader; a `[[wikilink]]` stays text, because it only exists inside the app.
 - **Help** (`Help → Keyboard shortcuts and help`): the keys, the syntax a note accepts, and where each thing lives in the
   vault, with a link to this documentation.
+- **Agents** (MCP): `localnotebook mcp` drives the app headless, or the open window through its live channel
+  (`--control PORT`), which listens on loopback only and runs nothing for a connection that does not first send
+  its token. When the app generated its token (no `--control-token`, no `LOCALNOTEBOOK_CONTROL_TOKEN`),
+  `localnotebook mcp --connect PORT` reads it from the file the app wrote for that port, so the same user on the
+  same machine passes nothing by hand; a connection left idle for 10 minutes is closed and the bridge reconnects at
+  its next call. That file is removed when the app closes; when the app is killed or crashes it stays until the
+  next run on the same port replaces it. A token that cannot be set up stops `--control` with a message on stderr,
+  which the Windows build (a GUI program) does not show.
 - Interface in pt-br, es and ja.
 - **Theme** (`View → Theme`): **System** (follows the desktop's light/dark, the default), **Light** or **Dark**,
   saved in preferences. Only the accent is ours (the violet of the icon, darkened on white and lightened on dark,

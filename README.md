@@ -85,7 +85,10 @@ PowerShell). The in-app updater makes the same check and refuses a file that doe
   local server such as llama.cpp or Ollama). Only the note or text you send goes to it.
 - No account, analytics or crash reporting.
 
-Security notes: the app's own code (seven crates and the app) has no `unsafe` blocks, the reading
+Security notes: the app's own code (seven crates and the app) has no `unsafe` blocks but one line (at start the
+app takes the control channel's token variable out of its own environment, before any thread exists), the
+agents' live channel to the window (`--control PORT`) listens on loopback only and runs nothing for a connection
+that does not first send its token ([AGENTS.md](AGENTS.md)), the reading
 view never loads anything from the internet, and releases are built by GitHub Actions from a tagged
 commit with locked dependencies checked by `cargo-deny`.
 
