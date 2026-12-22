@@ -101,8 +101,8 @@ fn main() -> eframe::Result {
     let token_variable = match automation::control::channel_name() {
         Ok(name) => {
             let value = std::env::var_os(name.env_var());
-            // SAFETY: this is the first statement of `main`, nothing has started a thread yet and no
-            // static of this program starts one, so no other thread reads or writes the environment.
+            // SAFETY: this is the first statement of `main`: no thread of this program exists yet and
+            // no static of it starts one, so no other thread reads or writes the environment.
             #[allow(unsafe_code, reason = "the one environment write of the app, before any thread exists")]
             unsafe {
                 std::env::remove_var(name.env_var());

@@ -135,10 +135,10 @@ refused before connecting). The channel is authenticated with the suite's `craft
   (`ServerToken::establish_with_variable`) and to `mcp` (`reach_app_with_variable`). The one process the app starts
   itself, the system's handler for an attachment or a folder (`src/opener.rs`), also has the variable removed from
   its environment; the opener behind a link (`ctx.open_url`), the updater's helper and the file picker never
-  inherit it. An invalid value is an error only where the suite's lib says so: with `--control` and no
-  `--control-token`, and in `mcp` (with or without `--connect`, but not with `--headless` or a root flag, which
-  never look for the app). On Linux the process's initial environment stays readable in `/proc/PID/environ` by the
-  same user.
+  inherit it. An invalid value is an error only where the suite's lib reads it: with `--control` and no
+  `--control-token`, and in `mcp` without `--connect` or with `--connect` and no token flag (`--headless`, a root
+  flag, `--control-token` and `--control-token-file` never read it). On Linux the process's initial environment
+  stays readable in `/proc/PID/environ` by the same user.
 - **The file's life.** The `Control` (in `LocalApp::control`) owns the `ServerToken` and the gate's `AcceptLoop`;
   the main thread drops it when the window closes, which stops the channel and removes the file. Nothing removes
   it when the process is killed, the session ends under it, or a panic does not unwind to the app's state: the
