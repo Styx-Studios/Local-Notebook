@@ -23,8 +23,8 @@ android {
         applicationId = "com.localnotebook.android"
         minSdk = 28
         targetSdk = 34
-        versionCode = 52
-        versionName = "1.14.7"
+        versionCode = 53
+        versionName = "1.14.8"
 
         vectorDrawables { useSupportLibrary = true }
     }
