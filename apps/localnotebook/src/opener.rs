@@ -131,4 +131,11 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn the_handler_never_inherits_the_control_token_variable() {
+        let command = command(open_command(Path::new("/v/protocolo.pdf")));
+        let removed: Vec<_> = command.get_envs().filter(|(_, value)| value.is_none()).map(|(key, _)| key.to_os_string()).collect();
+        assert!(removed.iter().any(|key| key == "LOCALNOTEBOOK_CONTROL_TOKEN"), "{removed:?}");
+    }
 }
