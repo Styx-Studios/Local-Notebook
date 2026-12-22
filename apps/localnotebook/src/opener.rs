@@ -44,9 +44,22 @@ pub fn reveal(path: &Path) -> Result<(), String> {
 }
 
 fn spawn((program, args): (&'static str, Vec<String>)) -> Result<(), String> {
+    command((program, args)).spawn().map(|_| ()).map_err(|error| format!("{program}: {error}"))
+}
+
+/// The process that runs `program` with `args`, not yet started.
+fn command((program, args): (&'static str, Vec<String>)) -> std::process::Command {
     // `craft_update::process::command` is the suite's spawn: no console flash on Windows, and the
     // AppImage's environment is cleaned so the system handler is not handed our own libraries.
-    craft_update::process::command(program).args(&args).spawn().map(|_| ()).map_err(|error| format!("{program}: {error}"))
+    let mut command = craft_update::process::command(program);
+    command.args(&args);
+    // `main` already took the control token's variable out of this process's environment; the
+    // removal here keeps it so for a handler started by this app even if that ever changes. The
+    // name is a constant, never refused (a refusal would also keep the channel from opening).
+    if let Ok(name) = crate::automation::control::channel_name() {
+        command.env_remove(name.env_var());
+    }
+    command
 }
 
 fn path_is_folder(path: &Path) -> bool {

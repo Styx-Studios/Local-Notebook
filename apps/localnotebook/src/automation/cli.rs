@@ -6,13 +6,16 @@
 //! the `--automation-read-root`/`--automation-write-root` flags. The commands are Local Notebook's
 //! ([`super::catalogue`]), so the CLI, the MCP server and the palette reach the same ids.
 
+use std::ffi::OsString;
 use std::io::Write;
 
 use craft_mcp::automation::RootFlags;
-use craft_mcp::remote::Remote;
+use craft_mcp::control_auth::{ChannelName, ClientTokenFlags, ConnectError};
+use craft_mcp::remote::{Target, reach_app_with_variable};
 use serde_json::{Value, json};
 
 use super::catalogue;
+use super::control::channel_name;
 use super::mcp::{Automation, Backend};
 use super::session::Session;
 
@@ -21,13 +24,20 @@ pub const USAGE: &str = "\
 localnotebook — Local Notebook automation
 
 USAGE:
-  localnotebook mcp [--connect PORT|HOST:PORT | --headless] [--automation-read-root DIR]...
-                    [--automation-write-root DIR]...
-      Run the MCP server on stdio. Default: drive a running app at 127.0.0.1:7979, falling back to
-      a headless session. --connect takes PORT (loopback) or HOST:PORT; a host that isn't loopback
-      is refused. The root flags confine the files the commands open, read, write and export (a
-      kind left out grants none of its access) and imply a headless session: a running app
-      enforces its own.
+  localnotebook mcp [--connect PORT|HOST:PORT [--control-token TOKEN | --control-token-file FILE] | --headless]
+                    [--automation-read-root DIR]... [--automation-write-root DIR]...
+      Run the MCP server on stdio. --connect takes PORT (loopback) or HOST:PORT; a host that isn't
+      loopback is refused, and the app there must answer. Its token is TOKEN, else the one in FILE,
+      else LOCALNOTEBOOK_CONTROL_TOKEN, else the file the app generated for that port (the same user
+      on this machine needs no flag). The token flags need --connect.
+      Without --connect: the app at 127.0.0.1:7979 when its generated file for that port is there
+      (only that file's token is sent; never the flags or the variable). Otherwise a headless
+      session, with the reason on stderr: no such file, nothing listening there, or something there
+      that is not this app's channel. It is an error instead when LOCALNOTEBOOK_CONTROL_TOKEN is not
+      a token, the file cannot be read, or the app is busy (or takes the token and closes without a
+      word). Errors go to stderr; stdout carries only JSON-RPC.
+      The root flags confine the files the commands open, read, write and export (a kind left out
+      grants none of its access) and imply a headless session: a running app enforces its own.
   localnotebook run [--in VAULT] [--cmd ID [--params JSON] | --script FILE|-]...
       Headless: open VAULT (a folder) or use the commands to open it, run the commands in order and
       print one JSON result per step. --script (or --commands) reads a JSON array of
@@ -37,14 +47,33 @@ USAGE:
       Print the command catalogue as JSON; --search keeps the ids, labels or menus containing TEXT.
 
 A vault is a plain folder of Markdown notes: they read, write, create, rename and search them
-through the same state the window shows. Start the window with `localnotebook --control PORT` and
-point an MCP client at `localnotebook mcp --connect PORT` for the live mode.
+through the same state the window shows. Start the window with
+`localnotebook --control PORT [--control-token TOKEN]` and point an MCP client at
+`localnotebook mcp --connect PORT` for the live mode. The window's channel listens on 127.0.0.1 only
+and runs nothing for a connection that does not send its token first: TOKEN (at least 16 bytes;
+LOCALNOTEBOOK_CONTROL_TOKEN also sets it and, unlike an argument, does not show in the process
+list), else a random one the app writes to control-PORT.token in %USERPROFILE%\\.localnotebook on
+Windows (readable by you, the administrators and SYSTEM), else in $XDG_RUNTIME_DIR/localnotebook or
+~/.cache/localnotebook (yours only). The app removes the file when it closes; after a crash or a kill
+it stays until the next run on that port replaces it. Without a token the channel does not open.
 ";
 
 /// Run the agent-native command line when `args` ask for it; `None` means the window.
-pub fn run(args: &[String]) -> Option<i32> {
+/// `token_variable` is the value of `LOCALNOTEBOOK_CONTROL_TOKEN`, which `main` took out of the
+/// environment (`mcp --connect` sends it).
+pub fn run(args: &[String], token_variable: Option<OsString>) -> Option<i32> {
+    if args.first().map(String::as_str) == Some("mcp") {
+        // `mcp`'s stdout is its client's JSON-RPC channel: its errors go to stderr, as its other
+        // messages do.
+        return Some(match mcp(&args[1..], token_variable) {
+            Ok(()) => 0,
+            Err(e) => {
+                let _ = writeln!(std::io::stderr(), "localnotebook: {e}");
+                1
+            }
+        });
+    }
     let outcome = match args.first().map(String::as_str) {
-        Some("mcp") => mcp(&args[1..]),
         Some("run") => batch(&args[1..]),
         Some("commands") => commands(&args[1..]),
         _ => return None,
@@ -66,19 +95,44 @@ fn help() -> Result<(), String> {
     Ok(())
 }
 
-/// `mcp [--connect …|--headless] [roots…]`: the MCP server on stdio.
-fn mcp(args: &[String]) -> Result<(), String> {
+/// `mcp [--connect … [--control-token …|--control-token-file …] | --headless] [roots…]`: the
+/// MCP server on stdio.
+fn mcp(args: &[String], token_variable: Option<OsString>) -> Result<(), String> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return help();
     }
-    let (flags, rest) = RootFlags::take(args)?;
+    let chosen = backend(args, |name, connect, tokens| reach_app_with_variable(name, connect, tokens, token_variable))?;
+    let mut err = std::io::stderr();
+    if let Some(why) = &chosen.headless_because {
+        let _ = writeln!(err, "localnotebook: headless ({why})");
+    }
+    let _ = writeln!(err, "localnotebook: MCP server on stdio ({})", chosen.backend.describe());
+    let mut server = craft_mcp::Server::new(Automation::new(chosen.backend));
+    server.serve(std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string())
+}
+
+/// Where `mcp`'s calls go.
+struct Chosen {
+    backend: Box<dyn Backend>,
+    /// Why there is no app to drive, when `mcp` went headless on its own (not for `--headless`).
+    headless_because: Option<String>,
+}
+
+/// `mcp`'s backend from its arguments, the app reached through `reach` (the suite's
+/// [`reach_app_with_variable`]; tests give the same decision over a temporary folder and a free port).
+fn backend(
+    args: &[String],
+    reach: impl FnOnce(&ChannelName, Option<&str>, ClientTokenFlags) -> Result<Target, ConnectError>,
+) -> Result<Chosen, String> {
+    let (tokens, args) = ClientTokenFlags::take(args.to_vec())?;
+    let (flags, rest) = RootFlags::take(&args)?;
     let mut connect: Option<String> = None;
     let mut headless = false;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--connect" => connect = Some(craft_mcp::remote::normalize_addr(it.next().ok_or("--connect needs an address")?)?),
-            other if other.starts_with("--connect=") => connect = Some(craft_mcp::remote::normalize_addr(other.trim_start_matches("--connect="))?),
+            "--connect" => connect = Some(it.next().ok_or("--connect needs an address")?.clone()),
+            other if other.starts_with("--connect=") => connect = Some(other.trim_start_matches("--connect=").to_string()),
             "--headless" => headless = true,
             other => return Err(format!("unknown mcp option `{other}`")),
         }
@@ -90,23 +144,16 @@ fn mcp(args: &[String]) -> Result<(), String> {
     if roots.is_some() && connect.is_some() {
         return Err("--automation-read-root and --automation-write-root confine the headless server; a running app enforces its own roots: start it with `localnotebook --control PORT --automation-read-root DIR`".into());
     }
-    let backend: Box<dyn Backend> = if let Some(roots) = roots {
-        Box::new(Session::new(Some(roots)))
-    } else if headless {
-        Box::new(Session::new(None))
-    } else if let Some(addr) = connect {
-        // An explicit address fails loudly: the agent asked for that app.
-        Box::new(Remote::connect(&addr).map_err(|e| format!("cannot connect to {addr}: {e} (start the app with `localnotebook --control PORT`)"))?)
-    } else {
-        match Remote::connect(craft_mcp::remote::DEFAULT_ADDR) {
-            Ok(remote) => Box::new(remote),
-            Err(_) => Box::new(Session::new(None)),
-        }
-    };
-    let mut err = std::io::stderr();
-    let _ = writeln!(err, "localnotebook: MCP server on stdio ({})", backend.describe());
-    let mut server = craft_mcp::Server::new(Automation::new(backend));
-    server.serve(std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string())
+    if headless || roots.is_some() {
+        tokens.refuse_if_chosen("a headless session has no control channel")?;
+        return Ok(Chosen { backend: Box::new(Session::new(roots)), headless_because: None });
+    }
+    match reach(&channel_name()?, connect.as_deref(), tokens) {
+        Ok(Target::App(remote)) => Ok(Chosen { backend: Box::new(remote), headless_because: None }),
+        Ok(Target::Headless { why }) => Ok(Chosen { backend: Box::new(Session::new(None)), headless_because: Some(why) }),
+        Err(e) if e.nobody_listening() => Err(format!("{e} (start the app with `localnotebook --control PORT`)")),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// `run [--in VAULT] [--cmd ID [--params JSON] | --script FILE|-]…`: a headless script of commands.
