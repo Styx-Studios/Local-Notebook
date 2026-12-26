@@ -568,9 +568,9 @@ fn note_file_name(name: &str) -> bool {
     !name.starts_with('.') && !name.ends_with(['.', ' ']) && !name.contains([':', '/', '\\']) && localnotebook_vault::is_note_name(name)
 }
 
-/// The file a rename to `name` yields, when it is a note in the same folder: the move keeps the
-/// `.md` of a name without an extension (`Delta` → `Delta.md`) and takes the extension of one that
-/// has it, so `x.cmd`, `x.` or `.x.md` would not be notes.
+/// The file a rename to `name` yields, when it is a note in the same folder (`Delta` → `Delta.md`). Stricter than the
+/// app, which would call the note `x.cmd.md`: from an agent, a name with another extension (`x.cmd`), and `x.` or
+/// `.x.md`, is refused.
 fn renamed_file_name(name: &str) -> Result<String, String> {
     let file = if Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.md") };
     device_name_refusal(&file)?;

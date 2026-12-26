@@ -36,33 +36,35 @@ pub fn write_new(path: &Path, content: &str) -> io::Result<()> {
     localnotebook_atomic::write_new(path, content.as_bytes())
 }
 
+/// The file of a note called `name`: `<name>.md`, whether or not the person wrote the `.md`. Any other dot belongs to the
+/// name (`Aula 1.2`): what does not end in `.md` is not a note, and would leave the tree.
+fn note_file(name: &str) -> io::Result<String> {
+    let name = name.trim();
+    let written = name.len().checked_sub(3).and_then(|at| name.split_at_checked(at)).filter(|(_, end)| end.eq_ignore_ascii_case(".md"));
+    let stem = written.map_or(name, |(stem, _)| stem);
+    if stem.trim().is_empty() || stem.contains(['/', '\\']) || stem.contains("..") {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a note name is a single file name"));
+    }
+    Ok(format!("{stem}.md"))
+}
+
 /// Creates `dir/<name>.md` with a title line, like the upstream `file:create`. Refuses a name that
 /// is empty, holds a path separator, or already exists - a note is never silently overwritten.
 pub fn create_note(dir: &Path, name: &str) -> io::Result<PathBuf> {
-    let name = name.trim();
-    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a note name is a single file name"));
-    }
-    let path = dir.join(format!("{name}.md"));
+    let file = note_file(name)?;
+    let path = dir.join(&file);
     if path.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", path.display())));
     }
     std::fs::create_dir_all(dir)?;
-    write_atomic(&path, &format!("# {name}\n\n"))?;
+    write_atomic(&path, &format!("# {}\n\n", file.trim_end_matches(".md")))?;
     Ok(path)
 }
 
-/// Renames a note inside its own folder. A name without an extension keeps the old one, so
-/// `renomear("Nota", "Outra")` writes `Outra.md` and never `Outra`.
+/// Renames a note inside its own folder. The result is a note, whatever the name: `rename("Nota", "Outra")` writes
+/// `Outra.md` and never `Outra`.
 pub fn rename_note(path: &Path, new_name: &str) -> io::Result<PathBuf> {
-    let new_name = new_name.trim();
-    if new_name.is_empty() || new_name.contains(['/', '\\']) || new_name.contains("..") {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a note name is a single file name"));
-    }
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("md");
-    let final_name = if Path::new(new_name).extension().is_some() { new_name.to_string() } else { format!("{new_name}.{extension}") };
-    let target = dir.join(final_name);
+    let target = path.parent().unwrap_or_else(|| Path::new(".")).join(note_file(new_name)?);
     if target != path && target.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", target.display())));
     }
@@ -187,6 +189,28 @@ mod tests {
         let renamed = rename_note(&path, "Nova").expect("rename");
         assert_eq!(renamed.file_name().and_then(|n| n.to_str()), Some("Nova.md"));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn only_md_is_an_extension() {
+        let scratch = Scratch::new("names");
+        let mut path = create_note(&scratch.0, "Antiga").expect("create");
+        for (name, file) in [
+            ("Aula 1.2", "Aula 1.2.md"),
+            ("Dr. House", "Dr. House.md"),
+            ("Com ponto.md", "Com ponto.md"),
+            ("Maior.MD", "Maior.md"),
+            ("lista.txt", "lista.txt.md"),
+        ] {
+            path = rename_note(&path, name).expect("rename");
+            assert_eq!(path.file_name().and_then(|n| n.to_str()), Some(file));
+            std::fs::remove_file(&path).expect("removed");
+            let created = create_note(&scratch.0, name).expect("create");
+            assert_eq!(created, path);
+        }
+        for name in [".md", " .MD "] {
+            assert!(rename_note(&path, name).is_err() && create_note(&scratch.0, name).is_err(), "{name:?} is no name");
+        }
     }
 
     #[test]

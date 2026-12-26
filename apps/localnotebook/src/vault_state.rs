@@ -2441,6 +2441,21 @@ mod tests {
         }
     }
 
+    /// A dot in a name is not an extension: the note stays in the tree, and the links follow.
+    #[test]
+    fn a_rename_to_a_name_with_a_dot_keeps_the_note() {
+        let scratch = Scratch::new("rename-dot", &[("Nota.md", "# Nota\n"), ("Outra.md", "[[Nota]]\n")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        let renamed = state.rename_active("Aula 1.2").expect("renamed");
+        assert_eq!((renamed.to, renamed.links), (Some(scratch.0.join("Aula 1.2.md")), 1));
+        assert_eq!(state.active, Some(scratch.0.join("Aula 1.2.md")));
+        assert!(state.files.iter().any(|note| note.name == "Aula 1.2"), "gone from the tree");
+        assert_eq!(state.resolve("Aula 1.2").map(|note| note.relative_path.clone()).as_deref(), Some("Aula 1.2.md"));
+        state.create_note_with("Aula 1.3", "# Aula 1.3\n", None).expect("created");
+        assert!(state.files.iter().any(|note| note.name == "Aula 1.3"));
+    }
+
     /// Reviews that could not be written when the note was renamed go with it.
     #[test]
     fn a_rename_takes_the_reviews_that_are_not_on_disk() {
