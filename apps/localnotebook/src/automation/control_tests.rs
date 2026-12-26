@@ -185,6 +185,16 @@ fn port_zero_writes_the_token_file_of_the_real_port_and_closing_removes_it() {
     assert!(TcpListener::bind(("127.0.0.1", port)).is_ok(), "the listener was closed");
 }
 
+/// Fields drop in the order they are written: were the port free first, another start could write its token file there,
+/// and this one would then remove it. (Nothing shows the order from outside.)
+#[test]
+fn the_token_file_goes_before_the_port() {
+    let source = include_str!("control.rs");
+    let fields = source.split("pub struct Control {").nth(1).and_then(|rest| rest.split('}').next()).expect("the struct");
+    let at = |field: &str| fields.find(field).expect("the field");
+    assert!(at("token: ServerToken") < at("_accepting: AcceptLoop"));
+}
+
 #[test]
 fn a_chosen_token_writes_no_file_and_is_the_one_required() {
     let tmp = TestTokenDir::new("chosen").expect("temp folder");
