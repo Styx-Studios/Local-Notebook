@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{Duration, Local, NaiveDate};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// The four answers a review session offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,8 @@ pub struct CardState {
     pub due: String,
     pub lapses: i64,
     pub suspended: bool,
+    /// What another version wrote in the card and this one does not know: it goes back to the file.
+    pub other: Map<String, Value>,
 }
 
 /// The whole schedule: what `.openobsidian/srs.json` holds.
@@ -43,11 +45,13 @@ pub struct SrsFile {
     pub version: u32,
     /// Card id → state.
     pub cards: BTreeMap<String, CardState>,
+    /// What another version wrote beside the cards and this one does not know: it goes back to the file.
+    pub other: Map<String, Value>,
 }
 
 impl Default for SrsFile {
     fn default() -> Self {
-        Self { version: 1, cards: BTreeMap::new() }
+        Self { version: 1, cards: BTreeMap::new(), other: Map::new() }
     }
 }
 
@@ -78,7 +82,17 @@ pub fn add_days(iso: &str, days: f64) -> String {
 
 /// A new card: due today, because writing a card means wanting to learn it.
 pub fn new_card(file: &str, q: &str, today: &str) -> CardState {
-    CardState { file: file.to_string(), q: q.to_string(), ease: 2.5, interval: 0.0, reps: 0, due: today.to_string(), lapses: 0, suspended: false }
+    CardState {
+        file: file.to_string(),
+        q: q.to_string(),
+        ease: 2.5,
+        interval: 0.0,
+        reps: 0,
+        due: today.to_string(),
+        lapses: 0,
+        suspended: false,
+        other: Map::new(),
+    }
 }
 
 /// SM-2. Returns a new state - never mutates, so a failed write cannot leave the schedule
@@ -208,7 +222,8 @@ pub fn report(file: &SrsFile, today: &str) -> SrsReport {
 /// editing the answer never resets the schedule. A card that disappeared from the note is pruned,
 /// but only within the file being synced.
 pub fn sync_file(srs: &SrsFile, file: &str, found: &[(String, String)], today: &str) -> (SrsFile, usize, usize) {
-    let mut cards = srs.cards.clone();
+    let mut next = srs.clone();
+    let cards = &mut next.cards;
     let seen: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
     let mut added = 0;
     let mut removed = 0;
@@ -233,13 +248,14 @@ pub fn sync_file(srs: &SrsFile, file: &str, found: &[(String, String)], today: &
         cards.remove(&id);
         removed += 1;
     }
-    (SrsFile { version: 1, cards }, added, removed)
+    (next, added, removed)
 }
 
 /// [`sync_file`] for the whole vault in one pass, so a big vault is two walks instead of one per
 /// note. A note missing from `found_by_file` was not readable this pass: its schedule stays as is.
 pub fn sync_vault(srs: &SrsFile, found_by_file: &BTreeMap<String, Vec<(String, String)>>, today: &str) -> SrsFile {
-    let mut cards = srs.cards.clone();
+    let mut next = srs.clone();
+    let cards = &mut next.cards;
     // Notes that were scanned: their cards must be exactly the ones found there.
     for (file, found) in found_by_file {
         let ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
@@ -258,7 +274,65 @@ pub fn sync_vault(srs: &SrsFile, found_by_file: &BTreeMap<String, Vec<(String, S
             }
         }
     }
-    SrsFile { version: 1, cards }
+    next
+}
+
+/// The cards of the note at `file`, as [`sync_file`] and [`sync_vault`] take them: the ones `content` declares and,
+/// while a code fence is open in it, those `srs` already has for the note. Everything below a fence that is still being
+/// typed is code for a moment, and a card that leaves loses months of reviews.
+pub fn cards_of_note(srs: &SrsFile, file: &str, content: &str) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = crate::extract_cards(file, content).into_iter().map(|card| (card.id, card.q)).collect();
+    if crate::cards::has_open_fence(content) {
+        for (id, card) in srs.cards.iter().filter(|(_, card)| card.file == file) {
+            if !found.iter().any(|(known, _)| known == id) {
+                found.push((id.clone(), card.q.clone()));
+            }
+        }
+    }
+    found
+}
+
+// ---- two writers ---------------------------------------------------------------------------
+
+/// What the person did to a card here since the schedule was last on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Touched {
+    pub graded: bool,
+    /// Suspended, or brought back.
+    pub parked: bool,
+}
+
+/// The day of a card's last review: the file has no such field, but the card is due `interval` days after it. `None`
+/// for a card nobody reviewed.
+fn reviewed_on(card: &CardState) -> Option<NaiveDate> {
+    if card.reps == 0 && card.lapses == 0 {
+        return None;
+    }
+    let due = NaiveDate::parse_from_str(&card.due, "%Y-%m-%d").ok()?;
+    due.checked_sub_signed(Duration::try_days(card.interval.round() as i64)?)
+}
+
+/// `theirs`, the file as another program (the phone, another window) left it, with what the person did here: the cards
+/// in `touched`, as `ours` has them. Everything else is the file's.
+///
+/// A card reviewed on both sides keeps the later review. The file tells the day and no more, so on the same day it is
+/// the one made here.
+pub fn merge(mut theirs: SrsFile, ours: &SrsFile, touched: &BTreeMap<String, Touched>) -> SrsFile {
+    for (id, touched) in touched {
+        let Some(mine) = ours.cards.get(id) else { continue };
+        let Some(card) = theirs.cards.get_mut(id) else {
+            theirs.cards.insert(id.clone(), mine.clone());
+            continue;
+        };
+        if touched.graded && reviewed_on(mine) >= reviewed_on(card) {
+            (card.ease, card.interval, card.reps, card.lapses) = (mine.ease, mine.interval, mine.reps, mine.lapses);
+            card.due.clone_from(&mine.due);
+        }
+        if touched.parked {
+            card.suspended = mine.suspended;
+        }
+    }
+    theirs
 }
 
 /// Drops the cards that belong to no note at all.
@@ -287,6 +361,8 @@ pub struct Loaded {
     pub dropped: usize,
     /// The file was there but could not be used; the app must tell the user.
     pub unreadable: Option<Unreadable>,
+    /// There was no file.
+    pub missing: bool,
 }
 
 /// A schedule file that exists but could not be used.
@@ -296,8 +372,8 @@ pub enum Unreadable {
     /// path, untouched, and the schedule starts empty. Nothing is lost: the user (or a tool) can
     /// still recover the cards from it.
     KeptAs(PathBuf),
-    /// It could not be read nor moved aside (permissions, a lock). It is still in place, and
-    /// [`save`] must not be called over it this session: the reason is here.
+    /// It could not be read nor moved aside (permissions, a lock), and the reason is here. It is still in place:
+    /// [`save`] must not be called over it before a [`load`] that reads it.
     Stuck(String),
 }
 
@@ -309,10 +385,10 @@ pub enum Unreadable {
 /// so ([`Unreadable::Stuck`]). Cards whose `file` is an absolute path (a bug of an older version)
 /// are dropped and counted.
 pub fn load(path: &Path) -> Loaded {
-    let empty = |unreadable| Loaded { file: SrsFile::default(), dropped: 0, unreadable };
+    let empty = |unreadable| Loaded { file: SrsFile::default(), dropped: 0, unreadable, missing: false };
     let text = match std::fs::read(path) {
         Ok(bytes) => String::from_utf8(bytes).ok(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return empty(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Loaded { missing: true, ..empty(None) },
         Err(error) => {
             log::warn!("srs: cannot read {}: {error}", path.display());
             return empty(Some(Unreadable::Stuck(error.to_string())));
@@ -331,7 +407,8 @@ pub fn load(path: &Path) -> Loaded {
     if let Some(version) = value.get("version").and_then(Value::as_u64) {
         file.version = version as u32;
     }
-    let Some(cards) = cards else { return Loaded { file, dropped: 0, unreadable: None } };
+    file.other = unknown(value.as_object(), &["version", "cards"]);
+    let Some(cards) = cards else { return Loaded { file, dropped: 0, unreadable: None, missing: false } };
 
     for (id, card) in cards {
         let Some(object) = card.as_object() else { continue };
@@ -350,6 +427,7 @@ pub fn load(path: &Path) -> Loaded {
                 },
                 lapses: object.get("lapses").and_then(Value::as_i64).unwrap_or(0),
                 suspended: object.get("suspended").and_then(Value::as_bool).unwrap_or(false),
+                other: unknown(Some(object), &["file", "q", "ease", "interval", "reps", "due", "lapses", "suspended"]),
             },
         );
     }
@@ -360,7 +438,12 @@ pub fn load(path: &Path) -> Loaded {
     for id in absolute {
         file.cards.remove(&id);
     }
-    Loaded { file, dropped, unreadable: None }
+    Loaded { file, dropped, unreadable: None, missing: false }
+}
+
+/// The fields of `object` that are not in `known`.
+fn unknown(object: Option<&Map<String, Value>>, known: &[&str]) -> Map<String, Value> {
+    object.into_iter().flatten().filter(|(key, _)| !known.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
 }
 
 /// Moves an unreadable schedule out of the way, to `<name>.corrupt-<date>-<time>` (with a number
@@ -427,14 +510,24 @@ pub fn save(path: &Path, file: &SrsFile) -> std::io::Result<()> {
         if card.suspended {
             out.push_str(",\n      \"suspended\": true");
         }
+        push_unknown(&mut out, "      ", &card.other);
         out.push_str("\n    }");
     }
-    if file.cards.is_empty() {
-        out.push_str("}\n}\n");
-    } else {
-        out.push_str("\n  }\n}\n");
-    }
+    out.push_str(if file.cards.is_empty() { "}" } else { "\n  }" });
+    push_unknown(&mut out, "  ", &file.other);
+    out.push_str("\n}\n");
     write_atomic(path, &out)
+}
+
+/// The fields this version does not know, after its own.
+fn push_unknown(out: &mut String, indent: &str, fields: &Map<String, Value>) {
+    for (key, value) in fields {
+        out.push_str(",\n");
+        out.push_str(indent);
+        out.push_str(&json_string(key));
+        out.push_str(": ");
+        out.push_str(&value.to_string());
+    }
 }
 
 /// A JSON string, escaped by the serializer (a question may hold quotes and newlines).
@@ -872,7 +965,32 @@ mod tests {
             due: TODAY.into(),
             lapses: 0,
             suspended: false,
+            other: Map::new(),
         }
+    }
+
+    /// The file says when a card is due and not when it was reviewed: the day comes from both fields.
+    #[test]
+    fn merging_keeps_the_later_review_and_the_rest_of_the_file() {
+        let one = |card: CardState| SrsFile { cards: BTreeMap::from([("a".to_string(), card)]), ..SrsFile::default() };
+        let graded = BTreeMap::from([("a".to_string(), Touched { graded: true, parked: false })]);
+        let day = |day: &str, by: Grade| grade(&base(), by, day);
+        let merged = |theirs: CardState, ours: CardState| merge(one(theirs), &one(ours), &graded).cards["a"].clone();
+        // "Again" has no interval: it is due on the day it was given.
+        let (again, good) = (day("2026-07-20", Grade::Again), day("2026-07-19", Grade::Good));
+        assert_eq!(merged(again.clone(), good.clone()), again);
+        assert_eq!(merged(good.clone(), again.clone()), again);
+        // Nobody reviewed it there, whatever its due date.
+        assert_eq!(merged(CardState { due: "2027-01-01".into(), ..base() }, good.clone()), good);
+        // Only what was done here goes over the file: a suspension leaves the review alone, and a review the suspension.
+        let parked = BTreeMap::from([("a".to_string(), Touched { graded: false, parked: true })]);
+        let ours = one(CardState { suspended: true, ..base() });
+        assert_eq!(merge(one(good.clone()), &ours, &parked).cards["a"], CardState { suspended: true, ..good.clone() });
+        assert_eq!(merged(CardState { suspended: true, ..base() }, good.clone()), CardState { suspended: true, ..good.clone() });
+        // A card that is only in the file stays; one that is only here goes in.
+        let theirs = SrsFile { cards: BTreeMap::from([("b".to_string(), base())]), version: 7, ..SrsFile::default() };
+        let both = merge(theirs, &one(good), &graded);
+        assert_eq!((both.cards.len(), both.version), (2, 7));
     }
 
     #[test]
@@ -1024,7 +1142,7 @@ mod tests {
         assert!(text.starts_with("{\n  \"version\": 1,\n  \"cards\": {"), "{text}");
         assert!(text.contains("\"file\": \"Sepse.md\""), "{text}");
         assert!(text.contains("\"suspended\": true"), "{text}");
-        let Loaded { file: again, dropped, unreadable } = load(&path);
+        let Loaded { file: again, dropped, unreadable, .. } = load(&path);
         assert_eq!(dropped, 0);
         assert_eq!(unreadable, None);
         assert_eq!(again, file);
@@ -1065,7 +1183,7 @@ mod tests {
         let scratch = Scratch::new();
         let path = scratch.0.join("srs.json");
         std::fs::write(&path, "isto não é json").expect("write");
-        let Loaded { file, dropped, unreadable } = load(&path);
+        let Loaded { file, dropped, unreadable, .. } = load(&path);
         assert!(file.cards.is_empty());
         assert_eq!(dropped, 0);
         assert!(matches!(unreadable, Some(Unreadable::KeptAs(_))), "the bad file was not kept aside: {unreadable:?}");
@@ -1177,7 +1295,7 @@ mod tests {
 
     #[test]
     fn cards_that_belong_to_no_note_are_let_go() {
-        let mut file = SrsFile { version: 1, cards: BTreeMap::new() };
+        let mut file = SrsFile::default();
         file.cards.insert("aa".into(), new_card("Nota.md", "pergunta", "2026-01-01"));
         file.cards.insert("bb".into(), new_card("", "órfã", "2026-01-01"));
         // A card whose note is merely unreadable keeps its file and its schedule.
@@ -1191,7 +1309,7 @@ mod tests {
     fn the_report_never_lists_a_note_without_a_name() {
         // A card left behind by a rewritten question has no note: it is not a note with cards, and
         // a blank row with a number beside it is what the panel showed.
-        let mut file = SrsFile { version: 1, cards: BTreeMap::new() };
+        let mut file = SrsFile::default();
         file.cards.insert("aa".into(), new_card("Nota.md", "pergunta", "2026-01-01"));
         file.cards.insert("bb".into(), new_card("", "pergunta órfã", "2026-01-01"));
         let report = report(&file, "2026-01-01");

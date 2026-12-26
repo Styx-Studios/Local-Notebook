@@ -118,7 +118,7 @@ struct Callout {
 pub fn extract_cards(relative_path: &str, content: &str) -> Vec<ExtractedCard> {
     let mut out = Vec::new();
     // A card written inside a code fence is documentation about cards, not a card.
-    for callout in parse_callouts(&strip_fences(content), 0) {
+    for callout in parse_callouts(&strip_fences(content).0, 0) {
         let is_card = CARD_TYPES.contains(&callout.kind.as_str());
         let is_mnemonic = MNEMONIC_TYPES.contains(&callout.kind.as_str());
         if !is_card && !is_mnemonic {
@@ -214,8 +214,13 @@ fn strip_quote_marker(line: &str) -> &str {
     line.strip_prefix(' ').unwrap_or(line)
 }
 
-/// Blanks out fenced code so a card written as an example is not collected.
-fn strip_fences(markdown: &str) -> String {
+/// Whether a code fence of `content` is never closed: all that follows it is code.
+pub fn has_open_fence(content: &str) -> bool {
+    strip_fences(content).1
+}
+
+/// Blanks out fenced code so a card written as an example is not collected. Also whether a fence was left open.
+fn strip_fences(markdown: &str) -> (String, bool) {
     let mut out = String::with_capacity(markdown.len());
     let mut in_fence: Option<&str> = None;
     for line in markdown.split_inclusive('\n') {
@@ -240,7 +245,7 @@ fn strip_fences(markdown: &str) -> String {
             }
         }
     }
-    out
+    (out, in_fence.is_some())
 }
 
 #[cfg(test)]

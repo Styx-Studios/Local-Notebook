@@ -229,13 +229,19 @@ pub struct VaultState {
     pub srs: review::SrsFile,
     /// The schedule changed and has not reached the disk yet.
     pub srs_dirty: bool,
-    /// `srs.json` is there but could neither be read nor moved aside: it is never written over this
-    /// session (the reason is kept here).
-    srs_blocked: Option<String>,
-    /// Cards were graded or parked since the schedule was last written: work of the person's, which nothing can rebuild
+    /// The schedule as it was in the file the last time it was read or written here: a file that differs has another
+    /// program's reviews.
+    srs_on_disk: review::SrsFile,
+    /// `srs.json` was there and could not be read (nor moved aside) the last time: what the window has may be older, or
+    /// nothing at all, until it is read.
+    srs_unread: bool,
+    /// The cards graded or parked since the schedule was last written: work of the person's, which nothing can rebuild
     /// (the rest of the schedule comes from the notes).
-    reviewed: bool,
-    /// Why the schedule could not be written the last time, and when that was.
+    touched: BTreeMap<String, review::Touched>,
+    /// The reviewed cards that left their notes in this session: one that comes back (a question put back as it was, a
+    /// callout cut and pasted) has its schedule again.
+    left: BTreeMap<String, review::CardState>,
+    /// Why the schedule could not be read or written the last time, and when that was.
     srs_failure: Option<(String, Instant)>,
     /// The cached reading view of [`Self::revision`].
     preview_cache: Option<(u64, Vec<preview::Block>)>,
@@ -290,8 +296,10 @@ impl Default for VaultState {
             find: crate::find::Find::default(),
             srs: review::SrsFile::default(),
             srs_dirty: false,
-            srs_blocked: None,
-            reviewed: false,
+            srs_on_disk: review::SrsFile::default(),
+            srs_unread: false,
+            touched: BTreeMap::new(),
+            left: BTreeMap::new(),
             srs_failure: None,
             preview_cache: None,
             outline_cache: None,
@@ -370,8 +378,11 @@ impl VaultState {
             return Err(io::Error::other(reason));
         }
         self.srs = review::SrsFile::default();
+        self.srs_on_disk = review::SrsFile::default();
+        self.srs_unread = false;
         self.srs_dirty = false;
         self.srs_failure = None;
+        self.left.clear();
         self.root = Some(root);
         self.active = None;
         self.show_text(String::new(), NewText::Note);
@@ -772,11 +783,17 @@ impl VaultState {
     /// today, and a card whose question disappeared leaves the schedule.
     fn sync_note_srs(&mut self, path: &Path) {
         let Some(relative) = self.files.iter().find(|note| note.path == path).map(|note| note.relative_path.clone()) else { return };
+        // The file has a schedule that the window does not know: a card of the notes is not new for not being here.
+        if self.srs_unread {
+            self.save_srs();
+            return;
+        }
         let Some(content) = self.contents.get(path) else { return };
-        let cards: Vec<(String, String)> = review::extract_cards(&relative, content).into_iter().map(|card| (card.id, card.q)).collect();
-        let today = review::today();
-        let (next, added, removed) = review::sync_file(&self.srs, &relative, &cards, &today);
-        if added > 0 || removed > 0 || next != self.srs {
+        let cards = review::cards_of_note(&self.srs, &relative, content);
+        let (mut next, _, _) = review::sync_file(&self.srs, &relative, &cards, &review::today());
+        if next != self.srs {
+            let before = std::mem::take(&mut self.srs);
+            self.follow_the_cards(&before, &mut next);
             self.srs = next;
             self.srs_dirty = true;
             self.save_srs();
@@ -1126,13 +1143,12 @@ impl VaultState {
         self.root.as_ref().map(|root| root.join(".openobsidian").join("srs.json"))
     }
 
-    /// Every card the notes currently declare, keyed by the note's relative path.
-    fn cards_in_vault(&self) -> BTreeMap<String, Vec<(String, String)>> {
+    /// Every card the notes currently declare, keyed by the note's relative path ([`review::cards_of_note`]).
+    fn cards_in_vault(&self, srs: &review::SrsFile) -> BTreeMap<String, Vec<(String, String)>> {
         let mut found = BTreeMap::new();
         for note in &self.files {
             let Some(content) = self.contents.get(&note.path) else { continue };
-            let cards = review::extract_cards(&note.relative_path, content);
-            found.insert(note.relative_path.clone(), cards.into_iter().map(|card| (card.id, card.q)).collect());
+            found.insert(note.relative_path.clone(), review::cards_of_note(srs, &note.relative_path, content));
         }
         found
     }
@@ -1140,17 +1156,28 @@ impl VaultState {
     /// Reads `.openobsidian/srs.json` and reconciles it with the notes, the same way both other
     /// apps do on open. A card keeps its schedule while its question does not change.
     fn load_and_sync_srs(&mut self) {
-        let Some(path) = self.srs_path() else { return };
-        // Reviews that are not on disk go there before the file is read again. While they cannot, this window's
-        // schedule stays: the file is older than it.
-        if self.reviewed && !self.save_srs() {
-            let mut synced = review::sync_vault(&self.srs, &self.cards_in_vault(), &review::today());
-            review::drop_orphans(&mut synced);
-            self.srs = synced;
-            return;
-        }
-        let review::srs::Loaded { file, dropped, unreadable } = review::srs::load(&path);
-        self.srs_blocked = None;
+        self.reconcile_srs(true);
+    }
+
+    /// Writes the schedule. Returns whether it reached the disk.
+    pub fn save_srs(&mut self) -> bool {
+        self.reconcile_srs(false)
+    }
+
+    /// The schedule of the file, of this window and of the notes made one again, in the window and on disk. Returns
+    /// whether the disk has it.
+    ///
+    /// The file is shared with the phone, so it is read before it is written, every time: what another program changed
+    /// in it stays, but for the cards the person graded or parked here since the last write ([`review::merge`]). (The
+    /// phone may still write between the reading and the writing, moments apart: nothing holds the file for both.) A
+    /// file that cannot be read now is not written over: the next try reads it again.
+    ///
+    /// `notes_changed` reconciles it with the notes, too, which reads the cards of the whole vault.
+    fn reconcile_srs(&mut self, notes_changed: bool) -> bool {
+        let Some(path) = self.srs_path() else { return false };
+        let review::srs::Loaded { file, dropped, unreadable, missing } = review::srs::load(&path);
+        // Without a file that says something, the window's schedule is the only one.
+        let mut news = !missing && file != self.srs_on_disk;
         match unreadable {
             None => {}
             Some(review::srs::Unreadable::KeptAs(kept)) => {
@@ -1159,49 +1186,72 @@ impl VaultState {
                     crate::i18n::tr("the review schedule could not be read; it was kept as {name} and a new one was started")
                         .replace("{name}", &name),
                 );
+                news = false;
             }
             Some(review::srs::Unreadable::Stuck(reason)) => {
-                self.message = Some(format!("{}: {reason}", crate::i18n::tr("the review schedule could not be read and will not be saved")));
-                self.srs_blocked = Some(reason);
-                return;
+                if notes_changed && self.reviews_waiting() {
+                    self.srs = self.synced(self.srs.clone());
+                }
+                self.srs_unread = true;
+                self.srs_failed(crate::i18n::tr("the review schedule could not be read"), &reason);
+                return false;
             }
         }
-        let today = review::today();
-        let mut synced = review::sync_vault(&file, &self.cards_in_vault(), &today);
+        let mut next = if news { review::merge(file.clone(), &self.srs, &self.touched) } else { self.srs.clone() };
+        if notes_changed || news || self.srs_unread {
+            next = self.synced(next);
+        }
+        self.srs = next;
+        self.srs_on_disk = file;
+        self.srs_unread = false;
+        self.srs_dirty = dropped > 0 || self.srs != self.srs_on_disk;
+        if self.srs_dirty {
+            if let Err(error) = review::srs::save(&path, &self.srs) {
+                log::warn!("srs: cannot write {}: {error}", path.display());
+                self.srs_failed(crate::i18n::tr("could not write the review schedule"), &error.to_string());
+                return false;
+            }
+            self.srs_on_disk = self.srs.clone();
+            self.srs_dirty = false;
+        }
+        self.touched.clear();
+        self.srs_failure = None;
+        true
+    }
+
+    /// Records why the schedule is not on disk. Said in the status line when it is news, or when it is about reviews.
+    fn srs_failed(&mut self, what: &str, error: &str) {
+        let reason = format!("{what}: {error}");
+        if self.reviews_waiting() || self.srs_failure.as_ref().is_none_or(|(known, _)| *known != reason) {
+            self.message = Some(reason.clone());
+        }
+        self.srs_failure = Some((reason, Instant::now()));
+    }
+
+    /// `srs` with exactly the cards the notes declare.
+    fn synced(&mut self, srs: review::SrsFile) -> review::SrsFile {
+        let mut next = review::sync_vault(&srs, &self.cards_in_vault(&srs), &review::today());
         // A card with no note behind it can never be shown by a deck nor opened from the panel:
         // it only inflates the vault's numbers (and it is what a question that was rewritten
         // leaves behind).
-        let orphans = review::drop_orphans(&mut synced);
-        self.srs_dirty = dropped > 0 || orphans > 0 || synced != file;
-        self.srs = synced;
-        if self.srs_dirty {
-            self.save_srs();
-        }
+        review::drop_orphans(&mut next);
+        self.follow_the_cards(&srs, &mut next);
+        next
     }
 
-    /// Writes the schedule. Returns whether it reached the disk.
-    pub fn save_srs(&mut self) -> bool {
-        let Some(path) = self.srs_path() else { return false };
-        if let Some(reason) = &self.srs_blocked {
-            // The file there could not be read: writing would erase it.
-            let reason = format!("{}: {reason}", crate::i18n::tr("the review schedule could not be read and will not be saved"));
-            self.srs_failure = Some((reason.clone(), Instant::now()));
-            self.message = Some(reason);
-            return false;
-        }
-        match review::srs::save(&path, &self.srs) {
-            Ok(()) => {
-                self.srs_dirty = false;
-                self.reviewed = false;
-                self.srs_failure = None;
-                true
+    /// Keeps the reviewed cards that left the notes between `before` and `after`, and gives their schedule back to the
+    /// ones that returned.
+    fn follow_the_cards(&mut self, before: &review::SrsFile, after: &mut review::SrsFile) {
+        for (id, card) in &before.cards {
+            if !after.cards.contains_key(id) && (card.reps > 0 || card.lapses > 0 || card.suspended) {
+                self.left.insert(id.clone(), card.clone());
             }
-            Err(error) => {
-                log::warn!("srs: cannot write {}: {error}", path.display());
-                let reason = format!("{}: {error}", crate::i18n::tr("could not write the review schedule"));
-                self.srs_failure = Some((reason.clone(), Instant::now()));
-                self.message = Some(reason);
-                false
+        }
+        for (id, card) in &mut after.cards {
+            if !before.cards.contains_key(id)
+                && let Some(known) = self.left.remove(id)
+            {
+                *card = review::CardState { file: std::mem::take(&mut card.file), q: std::mem::take(&mut card.q), ..known };
             }
         }
     }
@@ -1209,22 +1259,22 @@ impl VaultState {
     /// Why the person's last reviews are not on disk, while they are not: a card graded or parked, whose write failed.
     /// The rest of the schedule is rebuilt from the notes, so its loss is not one.
     pub fn unsaved_reviews(&self) -> Option<String> {
-        self.reviewed.then(|| self.srs_failure.as_ref().map(|(reason, _)| reason.clone()).unwrap_or_default())
+        self.reviews_waiting().then(|| self.srs_failure.as_ref().map(|(reason, _)| reason.clone()).unwrap_or_default())
     }
 
-    /// Whether reviews wait for a write that is still tried by itself ([`Self::retry_reviews`]). Not when the file there
-    /// could not be read: nothing is written over it, however long one waits.
+    /// Whether reviews wait for a write, which is tried again by itself ([`Self::retry_reviews`]).
     pub fn reviews_waiting(&self) -> bool {
-        self.reviewed && self.srs_blocked.is_none()
+        !self.touched.is_empty()
     }
 
     /// How long until [`Self::retry_reviews`] has something to do.
     pub fn reviews_due_in(&self) -> Option<Duration> {
-        let (_, failed) = self.srs_failure.as_ref().filter(|_| self.reviews_waiting())?;
+        let (_, failed) = self.srs_failure.as_ref().filter(|_| self.reviews_waiting() || self.srs_unread)?;
         Some(REVIEWS_RETRY.saturating_sub(failed.elapsed()))
     }
 
-    /// Tries the reviews that could not be written again, once in a while. Returns whether it did.
+    /// Tries the reviews that could not be written (or a schedule that could not be read) again, once in a while.
+    /// Returns whether it did.
     pub fn retry_reviews(&mut self) -> bool {
         let due = self.reviews_due_in().is_some_and(|wait| wait.is_zero());
         if due {
@@ -1243,7 +1293,7 @@ impl VaultState {
 
     /// Gives up the reviews that could not be written (the person chose to).
     pub fn discard_reviews(&mut self) {
-        self.reviewed = false;
+        self.touched.clear();
         self.srs_dirty = false;
         self.srs_failure = None;
     }
@@ -1295,7 +1345,7 @@ impl VaultState {
         let Some(card) = self.srs.cards.get(id).cloned() else { return false };
         self.srs.cards.insert(id.to_string(), review::grade(&card, grade, &today));
         self.srs_dirty = true;
-        self.reviewed = true;
+        self.touched.entry(id.to_string()).or_default().graded = true;
         self.save_srs()
     }
 
@@ -1304,7 +1354,7 @@ impl VaultState {
         if let Some(card) = self.srs.cards.get_mut(id) {
             card.suspended = suspended;
             self.srs_dirty = true;
-            self.reviewed = true;
+            self.touched.entry(id.to_string()).or_default().parked = true;
             self.save_srs();
         }
     }
@@ -2000,6 +2050,144 @@ mod tests {
         state.reload().expect("reload");
         assert_eq!(state.unsaved_reviews(), None);
         assert!(std::fs::read_to_string(&schedule).expect("written").contains("\"reps\": 1"));
+    }
+
+    /// Two cards of one note, and the file of their schedule.
+    const TWO_CARDS: &str = "# Nota\n\n> [!card]- Um?\n> Sim.\n\n> [!card]- Dois?\n> Sim.\n";
+
+    fn schedule_of(scratch: &Scratch) -> PathBuf {
+        scratch.0.join(".openobsidian/srs.json")
+    }
+
+    fn json_of(scratch: &Scratch) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(schedule_of(scratch)).expect("the schedule")).expect("JSON")
+    }
+
+    fn card(state: &VaultState, question: &str) -> String {
+        state.srs.cards.iter().find(|(_, card)| card.q == question).map(|(id, _)| id.clone()).expect("the card")
+    }
+
+    /// The phone's review of `id`, `days` after today, written in the file with fields this version does not know.
+    fn the_phone_reviews(scratch: &Scratch, id: &str, days: i64) {
+        let mut file = json_of(scratch);
+        file["from the phone"] = serde_json::json!({"kept": true});
+        let card = &mut file["cards"][id];
+        card["reps"] = 5.into();
+        card["interval"] = 10.0.into();
+        card["due"] = review::add_days(&review::today(), (10 + days) as f64).into();
+        card["note of the phone"] = "kept".into();
+        std::fs::write(schedule_of(scratch), file.to_string()).expect("the phone writes");
+    }
+
+    /// A schedule that could not be read once (held by a sync client) is read again before anything is written: the
+    /// reviews are not stuck in the window.
+    #[test]
+    fn a_schedule_that_could_not_be_read_once_is_read_again() {
+        let scratch = Scratch::new("srs-stuck-once", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        let (one, two) = (card(&state, "Um?"), card(&state, "Dois?"));
+        the_phone_reviews(&scratch, &two, 0);
+        let (file, away) = (schedule_of(&scratch), scratch.0.join(".openobsidian/away"));
+        let hold = || {
+            std::fs::rename(&file, &away).expect("away");
+            std::fs::create_dir(&file).expect("what cannot be read as a file");
+        };
+        let let_go = || {
+            std::fs::remove_dir(&file).expect("gone");
+            std::fs::rename(&away, &file).expect("back");
+        };
+        hold();
+        state.reload().expect("reload");
+        let_go();
+        assert!(state.grade_card(&one, review::Grade::Good), "still blocked: {:?}", state.message);
+        let written = json_of(&scratch);
+        assert_eq!((&written["cards"][&one]["reps"], &written["cards"][&two]["reps"]), (&1.into(), &5.into()), "{written}");
+
+        // Graded while it is held: the next try by itself writes it.
+        hold();
+        state.reload().expect("reload");
+        assert!(!state.grade_card(&one, review::Grade::Good));
+        assert!(state.reviews_waiting(), "nobody will try again");
+        let_go();
+        state.age_the_failed_reviews_for_test();
+        assert!(state.retry_reviews());
+        assert_eq!(state.unsaved_reviews(), None);
+        assert_eq!(json_of(&scratch)["cards"][&one]["reps"], 2);
+    }
+
+    /// The phone's reviews since this window read the file, and what this version does not know in it, stay there.
+    #[test]
+    fn a_review_here_does_not_undo_the_ones_of_the_phone() {
+        let scratch = Scratch::new("srs-phone", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        let (one, two) = (card(&state, "Um?"), card(&state, "Dois?"));
+        the_phone_reviews(&scratch, &two, 0);
+        assert!(state.grade_card(&one, review::Grade::Good));
+        let written = json_of(&scratch);
+        assert_eq!((&written["cards"][&one]["reps"], &written["cards"][&two]["reps"]), (&1.into(), &5.into()), "{written}");
+        assert_eq!(written["cards"][&two]["note of the phone"], "kept");
+        assert_eq!(written["from the phone"]["kept"], true);
+        assert_eq!(state.srs.cards[&two].reps, 5, "the window shows what the file has");
+
+        // Suspended here, reviewed there: both stay.
+        the_phone_reviews(&scratch, &one, 0);
+        state.suspend_card(&one, true);
+        let written = json_of(&scratch);
+        assert_eq!((&written["cards"][&one]["reps"], &written["cards"][&one]["suspended"]), (&5.into(), &true.into()), "{written}");
+    }
+
+    /// The same card reviewed on both sides: the later day wins, and on the same day this window's.
+    #[test]
+    fn the_later_review_of_a_card_wins() {
+        for (days, reps) in [(0, 1), (1, 5), (-1, 1)] {
+            let scratch = Scratch::new("srs-both", &[("Nota.md", TWO_CARDS)]);
+            let mut state = opened(&scratch);
+            let one = card(&state, "Um?");
+            the_phone_reviews(&scratch, &one, days);
+            assert!(state.grade_card(&one, review::Grade::Good));
+            assert_eq!(json_of(&scratch)["cards"][&one]["reps"], reps, "the phone's was {days} day(s) from ours");
+        }
+    }
+
+    /// While a code fence is being typed above the cards, everything below it is code for a moment.
+    #[test]
+    fn an_open_code_fence_does_not_erase_the_schedule_of_the_cards_below_it() {
+        let scratch = Scratch::new("srs-fence", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        let one = card(&state, "Um?");
+        state.open_note(&scratch.0.join("Nota.md"));
+        assert!(state.grade_card(&one, review::Grade::Good));
+        let write = |state: &mut VaultState, text: String| {
+            state.buffer = text;
+            state.touch();
+            state.save().expect("save");
+        };
+        write(&mut state, format!("```\nlet x;\n{TWO_CARDS}"));
+        assert_eq!(json_of(&scratch)["cards"][&one]["reps"], 1, "gone from the file");
+        // Read by the next start, too.
+        assert_eq!(opened(&scratch).srs.cards[&one].reps, 1);
+        // The fence closed around the cards is what it says, and a card that left is let go.
+        write(&mut state, format!("```\nlet x;\n```\n{TWO_CARDS}"));
+        assert_eq!(json_of(&scratch)["cards"][&one]["reps"], 1);
+        write(&mut state, "# Nota\n\n> [!card]- Dois?\n> Sim.\n".into());
+        assert_eq!(json_of(&scratch)["cards"].as_object().expect("cards").len(), 1);
+    }
+
+    /// A question that was changed, or a card that was cut, and put back in the same session has its schedule again.
+    #[test]
+    fn a_card_that_comes_back_has_its_schedule_again() {
+        let scratch = Scratch::new("srs-back", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        let one = card(&state, "Um?");
+        state.open_note(&scratch.0.join("Nota.md"));
+        assert!(state.grade_card(&one, review::Grade::Good));
+        for text in [TWO_CARDS.replace("Um?", "Um"), TWO_CARDS.to_string()] {
+            state.buffer = text;
+            state.touch();
+            state.save().expect("save");
+        }
+        assert_eq!(state.srs.cards.len(), 2);
+        assert_eq!(json_of(&scratch)["cards"][&one]["reps"], 1);
     }
 
     #[test]

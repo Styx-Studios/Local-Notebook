@@ -17,7 +17,7 @@ pub mod srs;
 
 pub use cards::{CLOZE_GAP, CardKind, ExtractedCard, card_id, cloze_parts, extract_cards, render_cloze};
 pub use srs::{
-    AnkiCard, AnkiImport, CardState, Grade, SrsFile, SrsReport, SrsStats, add_days, anki_field_to_markdown, anki_to_markdown, chunk_cards,
-    collect_media_refs, date_in, drop_orphans, due_cards, from_anki_text, grade, is_due, new_card, report, rewrite_media_refs, stats, sync_file,
-    sync_vault, to_anki_text, today, today_iso,
+    AnkiCard, AnkiImport, CardState, Grade, SrsFile, SrsReport, SrsStats, Touched, add_days, anki_field_to_markdown, anki_to_markdown, cards_of_note,
+    chunk_cards, collect_media_refs, date_in, drop_orphans, due_cards, from_anki_text, grade, is_due, merge, new_card, report, rewrite_media_refs,
+    stats, sync_file, sync_vault, to_anki_text, today, today_iso,
 };

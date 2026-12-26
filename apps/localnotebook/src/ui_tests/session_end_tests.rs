@@ -313,6 +313,23 @@ fn switching_vaults_does_not_lose_reviews() {
     assert_eq!(app(&mut harness).vault.srs_stats().total, 0, "the cards of the other vault");
 }
 
+/// "Try again" reads a schedule that could not be read before, and writes the reviews.
+#[test]
+fn try_again_writes_the_reviews_once_the_schedule_can_be_read() {
+    let vault = Scratch::new("reviews-read-again", &[("Nota.md", CARD)]);
+    let mut harness = quiet_shell_on(&vault, "Nota.md", ViewMode::Read);
+    let file = block_the_schedule(&vault);
+    app(&mut harness).vault.reload().expect("reload");
+    assert!(!grade(&mut harness));
+    request_close(&mut harness);
+    harness.run();
+    std::fs::remove_dir(&file).expect("the cause goes away");
+    harness.get_by_label("Try again").click();
+    harness.step();
+    assert!(window_commands(&harness).contains(&egui::ViewportCommand::Close), "{:?}", dialog(&harness));
+    assert!(read(&file).contains("\"reps\": 1"));
+}
+
 /// The answer to an agent's `file.exit` says whether the window closes.
 #[test]
 fn an_agents_exit_tells_the_truth() {
