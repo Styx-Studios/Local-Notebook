@@ -24,6 +24,17 @@ other editor or sync tool (OneDrive, Syncthing, git) sees exactly what the app s
 outside are picked up while the app is open. Saves are atomic (a temporary file, then a rename), so a
 crash never leaves half a note.
 
+Notes save themselves a moment after you stop typing, and every five seconds while you don't stop. Closing the
+window, opening another vault and the end of the Windows session (sign out, shut down, restart) write what is left,
+by the same rules as any other save: when another program changed the note, its version stays and your text goes to a
+copy beside it (`<note> (conflict <date> <time>).md`), and a note deleted outside is written again. When a close
+cannot write the note, or the reviews you just did, the window stays open and says so. When the Windows session ends
+nobody is asked anything: what could not be written is lost with it.
+
+Text that is not in a note yet is not saved, neither then nor when you close the app: the name typed for a new note
+or a rename, a question in the chat, the form of the AI connection, and flashcards the model wrote that were not
+created.
+
 ## What it does
 
 - Notes with `#tags`, `[[wikilinks]]` (resolved to the nearest note), embeds (`![[Note#Section]]`),
@@ -67,7 +78,9 @@ pending until you open it and confirm.
 
 ## Download
 
-Windows 10/11 (x64): `.msi` installer or portable `.zip`. Linux (x86_64): `.AppImage`, `.deb`,
+Windows: `.msi` installer or portable `.zip`. It needs Windows 10 version 1709 or later, 64-bit. Without a graphics
+card that DirectX 12 or OpenGL can use, the window is drawn by the CPU; when nothing can draw it, a message says what
+was tried and where the details are (`graphics.log`, in the `logs` folder of the settings). Linux (x86_64): `.AppImage`, `.deb`,
 `.rpm`, Arch package or `.tar.gz`. Android: `.apk`. All in
 [Releases](https://github.com/Styx-Studios/Local-Notebook/releases). macOS is not published.
 
@@ -79,14 +92,16 @@ PowerShell). The in-app updater makes the same check and refuses a file that doe
 
 - Your notes never leave the folder you chose.
 - On start the desktop app asks GitHub whether a newer version exists, and installs it only if you accept
-  (Settings → "Check for updates at startup" turns that off; Help → Check for Updates… asks again). On
-  Android the update check is off until you turn it on.
+  (Settings → "Check for updates at startup" turns that off; Help → Check for Updates… asks again). An update does
+  not close the app over your work: with text or reviews that are not on disk yet, a dialog or a file picker open, or
+  an answer of the AI or to an agent on its way, it asks you to finish first. A question typed in the chat and not sent
+  does not hold it. On Android the update check is off until you turn it on.
 - AI does nothing until you add a provider and your own key (any OpenAI-compatible service, or a
   local server such as llama.cpp or Ollama). Only the note or text you send goes to it.
 - No account, analytics or crash reporting.
 
 Security notes: the app's own code (the app and its own crates) has no `unsafe` blocks but one line (at start the
-app takes the control channel's token variable out of its own environment, before any thread exists), the
+app takes the control channel's token variable out of its own environment, while it has a single thread), the
 agents' live channel to the window (`--control PORT`) listens on loopback only and runs nothing for a connection
 that does not first send its token ([AGENTS.md](AGENTS.md)), the reading
 view never loads anything from the internet, and releases are built by GitHub Actions from a tagged
@@ -130,7 +145,7 @@ an egui interface.
 `Tab` and `Shift+Tab` walk every control of each screen and dialog, and `Space` or `Enter` activates the focused
 one; a test walks them on every change, so a control that Tab cannot reach fails the build. The one exception is
 the note's source editor, where `Tab` and `Shift+Tab` indent the lines: press `Esc` to leave it, and `Tab` goes on
-from there. Controls announce a name and a role to screen readers through AccessKit (UI Automation on Windows,
+from there. `Esc` closes the dialog or the window in front. Controls announce a name and a role to screen readers through AccessKit (UI Automation on Windows,
 AT-SPI on Linux). We have not yet run the app end to end with NVDA, Narrator or Orca: if something reads wrong or
 cannot be reached, please open an issue.
 
@@ -142,6 +157,9 @@ cd Local-Notebook
 cargo run --release -p localnotebook
 cargo xtask ci        # all local checks
 ```
+
+`localnotebook --help` lists the options. The window takes no file or folder: the vault is chosen in the app. An
+argument the app does not have is an error, and no window opens.
 
 `cargo xtask qa-vault` builds a test vault of 580+ notes covering every block type, and
 `cargo xtask qa-shots` screenshots the app on it at four window widths.

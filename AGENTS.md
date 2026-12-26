@@ -56,17 +56,60 @@ changing anything:** the rules below are the summary, not the whole.
 - **craft-update has a single source** (`Styx-Studios/local-libs`): the copy in `libs/craft-libs/crates/update`
   is a mirror — changes are made at the source and replicated with `scripts/sync.ps1 -Mode push`.
 - **Never-crash:** no `unwrap`/`expect`/`panic!`/`unreachable!`/`todo!` outside tests (clippy
-  blocks them), `unsafe` denied (the one exception is the `remove_var` of the control token's variable at the
-  top of `main`, which `#[allow]`s it there alone). Every input (path, file, argument) is hostile until proven
+  blocks them), `unsafe` denied (the one exception is the `remove_var` of the control token's variable near the
+  top of `main`, which `#[allow]`s it there alone; a test counts them). Every input (path, file, argument) is hostile until proven
   otherwise — and in a vault, a third-party file is hostile input by definition.
 - **Notes belong to the user:** no proprietary format, no rewriting the vault to fit the
   app. Save is atomic (temp + rename), rename preserves `[[links]]`.
 - **Disk:** on the maintainer's workstation the `target/` policy of `dev-notes` (`MEMORY.md` §4) applies; elsewhere, `cargo clean` when done.
 
+## What a change must not break
+- **The first statement of `main`** is `let opengl = craft_platform::graphics::answer_opengl_probe();`, and nothing
+  goes before it: to try the OpenGL driver, the app starts a copy of itself, and that copy runs whatever comes first.
+  A test refuses anything else there, and `tests/opengl_probe_copy.rs` (Windows) runs the program as that copy.
+- **The window opens through `craft_platform::graphics::Launch`** (`opening()`), never `eframe::run_native`: backends,
+  second start, translated message and a non-zero exit code when nothing opens, and `logs/graphics.log` in the
+  settings folder. `creator()` owns the settings, the control channel and the roots: `Launch` runs it once at most, and
+  drops it, with the channel and its token file, when no window opens.
+- **Nothing makes a folder of the new name before `system::migrate_old_names()`**, which runs once per process, after
+  the paths that only print or serve (`mcp`, `run`, `commands`, `--version`, `--help`: they migrate nothing) and before
+  `--finish-update`, whose helper makes the updater's folder. When the move fails, `legacy::settings_dir()` keeps this
+  run in the old-named folder and the next start tries again: whoever needs the settings folder asks it, not
+  `system::config_dir()`. `graphics.log` is not written in such a run.
+- **The tests stay out of the system of whoever runs them.** The folders, the keychain, the updater, the AI provider
+  and the programs of the desktop are reached in `src/system/real.rs`, which the test program does not compile; the
+  tests get `src/system/double.rs`. `src/system_tests.rs` refuses a way to the system anywhere else, and a test that
+  starts a program, opens the real channel or makes a temporary folder outside `src/scratch.rs` (a folder per call,
+  gone with the test, also when it fails). A new way to the system goes into both files.
+- **Command line:** `src/automation/launch.rs` (the window, which takes only options) and `src/automation/cli.rs`
+  (`mcp`, `run`, `commands`). Arguments are `OsString`. One the app does not have is exit code 2 and no window; an
+  unknown option is told by `control_auth::option_name`, and a stray argument, a port or a token without repeating it:
+  it may be the control token.
+- **What an update would cut** goes into `LocalApp::work_in_progress`, with a test in `src/ui_tests/front_tests.rs`: the
+  updater closes the app without asking, so its card is drawn by `update_step` with `show_if`. Only what ends by itself,
+  or is on the screen for the person to close, may hold it.
+- **The end of a Windows session** (`before_the_session_ends`, in `app/closing.rs`): `write_pending()` on `Query` and
+  again on `Ending`, by the rules of any other save. No dialog, no `CancelClose`, no wait on a thread, no panic; what
+  there is to say is shown on `Cancelled`. Windows gives about 5 seconds for everything together. Settings that are
+  pending get one try, which waits for no other window.
+- **The autosave** never touches the editor under someone who is typing: the write every 5 s leaves a conflict for the
+  pause, and nothing is written during an IME composition.
+- **Reviews** (`VaultState::unsaved_reviews`) are the person's work, unlike the rest of `srs.json`, which is rebuilt
+  from the notes: a failed write of them holds the close, the vault switch and the update, and is tried again.
+- **Keyboard:** what is in front has it. `LocalApp::covered` (a modal, by egui's `top_modal_layer()`, the held dialog,
+  the Settings, the About, the Help, the dialogs of a note, the flashcards, the AI connection) stops the window's keys
+  and the review's; `editor_keys::behind_a_modal` stops the editor's. A window that opens takes the keyboard from the
+  note, and gives it back. A new shortcut goes after the check and into `src/ui_tests/front_tests.rs`.
+- **`prefs.json`** is written by `prefs::Store`: only what changed in this window, over what the file has now, under
+  `prefs.lock`. What this version does not know in the file stays there, and a file that is not JSON is copied to
+  `prefs.unreadable.json` first. A failed save is told once, stays pending and is tried by the next one.
+
 ## Structure
 - `apps/localnotebook` — the app: `main.rs` (args, icon, window), `app.rs` (menu bar, suite buttons —
   palette, theme, gear —, Settings, About with update, the page; the command palette lives in
-  `app/commands.rs`), `i18n.rs`, `pickers.rs`, `fonts.rs`, `suite_entry.rs` (entry in the catalogue),
+  `app/commands.rs`, the closes and the end of the session in `app/closing.rs`), `system.rs` (every way to the
+  system of the person, with a double for the tests), `scratch.rs` (the tests' folders), `prefs.rs`, `legacy.rs` (the
+  "Local Obsidian" names, moved once), `i18n.rs`, `pickers.rs`, `fonts.rs`, `suite_entry.rs` (entry in the catalogue),
   `build.rs` (icon/VERSIONINFO, i18n catalogues, fonts)
 - `crates/localnotebook-*` — layers (registered in `xtask/src/layers.rs` `TABLE`); UI only in L5+
 - `libs/` — vendored forks: `craft-libs` (with `crates/update` mirrored from `local-libs`), `egui` 079906a,
@@ -129,8 +172,8 @@ refused before connecting). The channel is authenticated with the suite's `craft
   name is `localnotebook` (`control::CHANNEL`); the old `LOCALOBSIDIAN_` prefix is not read for it. When no token
   can be set up (an invalid variable, no user folder, a folder that is a link) the app does not start, as with a
   taken port; the reason goes to stderr.
-- **The variable never reaches a child.** `main` takes `LOCALNOTEBOOK_CONTROL_TOKEN` out of its own environment as
-  its first statement, in every mode (`var_os` and `remove_var`, before any thread exists; the crate denies
+- **The variable never reaches a child.** `main` takes `LOCALNOTEBOOK_CONTROL_TOKEN` out of its own environment right
+  after the OpenGL probe, in every mode (`var_os` and `remove_var`, before any thread exists; the crate denies
   `unsafe` and allows it on that block alone), and hands the value over: to the window's channel
   (`ServerToken::establish_with_variable`) and to `mcp` (`reach_app_with_variable`). The one process the app starts
   itself, the system's handler for an attachment or a folder (`src/opener.rs`), also has the variable removed from
@@ -140,10 +183,11 @@ refused before connecting). The channel is authenticated with the suite's `craft
   flag, `--control-token` and `--control-token-file` never read it). On Linux the process's initial environment
   stays readable in `/proc/PID/environ` by the same user.
 - **The file's life.** The `Control` (in `LocalApp::control`) owns the `ServerToken` and the gate's `AcceptLoop`;
-  the main thread drops it when the window closes, which stops the channel and removes the file. Nothing removes
-  it when the process is killed, the session ends under it, or a panic does not unwind to the app's state: the
+  the main thread drops it when the window closes, which removes the file and then closes the port (in that order,
+  so another start on the port cannot lose the file it has just written). When no window opens, `Launch` drops what
+  would have made the app, and the file goes too. Nothing removes it when the process is killed, the session ends under it, or a panic does not unwind to the app's state: the
   file then stays until the next run on the same port replaces it (or, with a chosen token, removes it). The
-  window's argument mistakes (`std::process::exit(2)`) are checked before the channel opens, and nothing calls
+  window's argument mistakes (exit code 2) are checked before the channel opens, and nothing calls
   `std::process::exit` after it; an exit path added there must drop the `Control` first.
 - **Idle connections.** An authenticated connection that sends nothing for 600 s is closed by the app without a
   word; `Remote` (the `mcp` bridge) notices and reconnects, with the token, at its next call.
@@ -166,9 +210,9 @@ refused before connecting). The channel is authenticated with the suite's `craft
 - **Tests** never touch the real profile, variable or port 7979: `craft_mcp::control_auth::testing::TestTokenDir`
   (dev-dependency feature `testing`) for the server's token, the client's lookup, `mcp`'s decision
   (`TestTokenDir::reach_app`, with a free port as the default one) and the isolated child in
-  `tests/agent_native.rs`; the gate's limits are short in tests. Every mode of the binary first moves the folders
-  of the app's old name (`legacy::migrate_all`), so that file's `binary()` is always a portable copy of the program
-  with every settings, data and AI folder inside the test's folder. The window's own binary is started with
+  `tests/agent_native.rs`; the gate's limits are short in tests. The window's path first moves the folders of the
+  app's old name, so that file's `binary()` is always a portable copy of the program with every settings, data, AI and
+  updater folder inside the test's folder. The window's own binary is started with
   `--control` only on the two paths that end before the window (an invalid variable; a port the test holds, where
   the app stops before any token is set up and prints nothing of the variable), each under a deadline that kills
   it if it goes on. A channel that opens leads to the window, so the binary's open channel is left to the pass in

@@ -19,7 +19,8 @@ list what changed in each version.
 - **Outline** (`Ctrl+Shift+O`): headings of the open note, each cut to the panel's width (the whole heading on hover);
   clicking scrolls to the section.
 - **Editor**: plain text with `Ctrl+B`/`I`/`E` (bold/italic/code), `Ctrl+Shift+E` (highlight), `Tab`/`Shift+Tab`,
-  `Ctrl+Enter` (checkbox), list continues on Enter, 800 ms autosave and `Ctrl+S`; atomic writes (synced temporary
+  `Ctrl+Enter` (checkbox), list continues on Enter, autosave 800 ms after the last key (and every 5 s while the typing does not
+  stop, except in the middle of an IME composition) and `Ctrl+S`; atomic writes (synced temporary
   file + rename), never half a file; a save that fails (full disk, read-only folder, file held by another program)
   is reported and leaves the note on disk untouched, with the text still unsaved in the editor. The autosave runs on
   time with no further input (a task ticked in the reading view is written too). Closing the window (X, `Alt+F4`,
@@ -31,8 +32,17 @@ list what changed in each version.
   note behind it is left alone: the keyboard is the dialog's (the palette closes and the link popups leave its keys alone), clicks stop at
   the dialog, the autosave waits for Try again, and an agent's `note.write` to that note is refused; dismissing the
   dialog gives the keyboard back to where it was. The keys and text typed in the very frame a close is held are
-  dropped (the text before them is saved). Ending the Windows session (sign out, shut down) is not seen by the app: text typed in the autosave's last
-  800 ms can be lost there.
+  dropped (the text before them is saved). Reviews that could not be written hold a close and a vault switch in the same
+  way, and are tried again every 5 s. When Windows ends the session (sign out, shut down, restart) the note, the reviews
+  and the settings are written by the same rules, with no dialog; if the session goes on after all, the same dialogs
+  say what went elsewhere or could not be written.
+- **What is in front has the keyboard**: behind the update card, a dialog, the Settings, the About or the Help, no
+  shortcut reaches the app or the note, and no key grades a card. `Esc` closes the one in front, and the note gets the
+  keyboard back.
+- **Two windows** may be open at once: each writes to the settings only what was changed in it, and a settings file
+  that cannot be understood is kept aside as `prefs.unreadable.json`.
+- **An update waits for work in progress**: text or reviews that are not on disk, a dialog or a file picker, an answer
+  of the AI, a reply to an agent (10 s at most). A question typed in the chat and not sent does not hold it.
 - **Slash commands**: `/` at the start of a word (start of line or after a space, outside a code block) opens the
   list of what can be inserted — headings `h1`/`h2`/`h3`, `bold`, `italic`, `strike`, `highlight`, `inline`,
   `comment`, `list`, `numlist`, `task`, `table`, `code`, `quote`, `hr`, `wikilink`, `embed`, `link`, `image`,
@@ -134,8 +144,9 @@ list what changed in each version.
   `localnotebook mcp --connect PORT` reads it from the file the app wrote for that port, so the same user on the
   same machine passes nothing by hand; a connection left idle for 10 minutes is closed and the bridge reconnects at
   its next call. That file is removed when the app closes; when the app is killed or crashes it stays until the
-  next run on the same port replaces it. A token that cannot be set up stops `--control` with a message on stderr,
-  which the Windows build (a GUI program) does not show.
+  next run on the same port replaces it. A token that cannot be set up, or an argument the app does not have, stops the
+  start with a message on stderr, which the Windows build (a GUI program) does not show. An agent's `file.exit` answers
+  with an error when the window stays open to say something to the person.
 - Interface in pt-br, es and ja.
 - **Theme** (`View → Theme`): **System** (follows the desktop's light/dark, the default), **Light** or **Dark**,
   saved in preferences. Only the accent is ours (the violet of the icon, darkened on white and lightened on dark,
