@@ -278,14 +278,15 @@ pub fn sync_vault(srs: &SrsFile, found_by_file: &BTreeMap<String, Vec<(String, S
 }
 
 /// The cards of the note at `file`, as [`sync_file`] and [`sync_vault`] take them: the ones `content` declares and,
-/// while a code fence is open in it, those `srs` already has for the note. Everything below a fence that is still being
-/// typed is code for a moment, and a card that leaves loses months of reviews.
+/// while a code fence is open in it, those `srs` already has that are written in the text, whatever the fences say.
+/// Everything below a fence that is still being typed is code for a moment (and the fences after it pair up the wrong
+/// way), and a card that leaves loses months of reviews.
 pub fn cards_of_note(srs: &SrsFile, file: &str, content: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = crate::extract_cards(file, content).into_iter().map(|card| (card.id, card.q)).collect();
     if crate::cards::has_open_fence(content) {
-        for (id, card) in srs.cards.iter().filter(|(_, card)| card.file == file) {
-            if !found.iter().any(|(known, _)| known == id) {
-                found.push((id.clone(), card.q.clone()));
+        for card in crate::cards_in_text(file, content) {
+            if srs.cards.contains_key(&card.id) && !found.iter().any(|(known, _)| *known == card.id) {
+                found.push((card.id, card.q));
             }
         }
     }

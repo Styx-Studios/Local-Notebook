@@ -2384,6 +2384,30 @@ mod tests {
         assert!(cards.values().all(|card| card["file"] == "Nova.md"), "{written}");
     }
 
+    /// A fence that is never closed hides the cards below it, and keeps no card that is not in the text any more.
+    #[test]
+    fn a_fence_that_is_never_closed_does_not_collect_cards() {
+        let scratch = Scratch::new("srs-fence-open", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        let write = |state: &mut VaultState, text: &str| {
+            state.buffer = text.to_string();
+            state.touch();
+            state.save().expect("save");
+            let mut questions: Vec<String> = state.srs.cards.values().map(|card| card.q.clone()).collect();
+            questions.sort();
+            questions
+        };
+        // Above a block that has its own fence, the pairs are other ones, and the cards are still in the text.
+        let block = "\n```\nlet x;\n```\n";
+        assert_eq!(write(&mut state, &format!("```\n{TWO_CARDS}{block}")), ["Dois?", "Um?"]);
+        for question in ["U", "Um", "Um d", "Um dia?"] {
+            let text = format!("```\n{}", TWO_CARDS.replace("Um?", question));
+            assert_eq!(write(&mut state, &text), ["Dois?"], "{question}");
+        }
+        assert_eq!(write(&mut state, "```\n"), [""; 0]);
+    }
+
     /// While a code fence is being typed above the cards, everything below it is code for a moment.
     #[test]
     fn an_open_code_fence_does_not_erase_the_schedule_of_the_cards_below_it() {
