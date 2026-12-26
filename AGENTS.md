@@ -100,8 +100,12 @@ changing anything:** the rules below are the summary, not the whole.
   would put one note's text in another. An edit made for the person goes through `replace_buffer`, and is undone.
 - **Reviews** (`VaultState::unsaved_reviews`) are the person's work, unlike the rest of `srs.json`, which is rebuilt
   from the notes: a failed write of them holds the close, the vault switch and the update, and is tried again. The file
-  is the phone's too: `reconcile_srs` reads it before every write and only lays the cards touched here over it. It has
-  no time of review, only the day (`due` minus `interval`): the later day wins, and on the same day this window's.
+  is the phone's too, and the phone writes its whole map from memory: `reconcile_srs` reads the file before every write,
+  and `review::merge` keeps the later copy of each card. There is no time of review, only the day (`due` minus
+  `interval`); on the same day, what was graded here since the last write, then more lapses, then more repetitions. A
+  suspension has no date at all: the file's stands, unless it was made here since the last write or its copy of the card
+  is the older one. A card's id has the note's path and the question in it: what the app changes in either goes through
+  `review::moved_cards`.
 - **Keyboard:** what is in front has it. `LocalApp::covered` (a modal, by egui's `top_modal_layer()`, the held dialog,
   the Settings, the About, the Help, the dialogs of a note, the flashcards, the AI connection) stops the window's keys
   and the review's; `editor_keys::behind_a_modal` stops the editor's. The Settings, the About and the Help are used

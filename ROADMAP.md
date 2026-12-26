@@ -98,7 +98,8 @@ list what changed in each version.
   `.openobsidian/srs.json`, **the same file the Android app reads** (same fields, same order, no extra state;
   a file that is not a schedule is kept aside as `srs.json.corrupt-<date>-<time>`, never overwritten, and one that is
   held by another program is read again before anything is written). Reviews made on the phone while the window is open
-  stay: only the cards reviewed here are written over the file, and a card reviewed on both sides keeps the later day.
+  stay, and so do the ones made here when the phone writes an older schedule back: a card reviewed on both sides keeps
+  the later day. Renaming a note in the app takes the schedule of its cards along (outside of it, they start over).
   A card hidden for a moment (a code fence still open above it, a question changed and put back) keeps its schedule;
   the card stores a stable id (hash of the question), so editing the answer does not reset the scheduling.
 - **Query blocks**: a ` ```query ` fence is not code to read, it is a question to answer — `tag:`, `path:`, `has:`
