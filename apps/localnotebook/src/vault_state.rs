@@ -1223,9 +1223,9 @@ impl VaultState {
     /// whether the disk has it.
     ///
     /// The file is shared with the phone, so it is read before it is written, every time: what another program changed
-    /// in it stays, but for the cards the person graded or parked here since the last write ([`review::merge`]). (The
-    /// phone may still write between the reading and the writing, moments apart: nothing holds the file for both.) A
-    /// file that cannot be read now is not written over: the next try reads it again.
+    /// in it stays, but for the cards that have a later review here, or that the person graded or parked here since the
+    /// last write ([`review::merge`]). (The phone may still write between the reading and the writing, moments apart:
+    /// nothing holds the file for both.) A file that cannot be read now is not written over: the next try reads it again.
     ///
     /// `notes_changed` reconciles it with the notes, too, which reads the cards of the whole vault.
     fn reconcile_srs(&mut self, notes_changed: bool) -> bool {
@@ -2249,6 +2249,28 @@ mod tests {
             the_phone_reviews(&scratch, &one, days);
             assert!(state.grade_card(&one, review::Grade::Good));
             assert_eq!(json_of(&scratch)["cards"][&one]["reps"], reps, "the phone's was {days} day(s) from ours");
+        }
+    }
+
+    /// The phone writes its whole map from memory: what this window reviewed and wrote, and the phone never read, comes back
+    /// old in it (or not at all). Every card keeps its later review.
+    #[test]
+    fn an_old_schedule_of_the_phone_does_not_undo_the_reviews_on_disk() {
+        let three = format!("{TWO_CARDS}\n> [!card]- Três?\n> Sim.\n");
+        for empty in [false, true] {
+            let scratch = Scratch::new("srs-stale", &[("Nota.md", &three)]);
+            let mut state = opened(&scratch);
+            let (one, two, other) = (card(&state, "Um?"), card(&state, "Dois?"), card(&state, "Três?"));
+            let old = std::fs::read(schedule_of(&scratch)).expect("the schedule the phone knows");
+            assert!(state.grade_card(&one, review::Grade::Good));
+            std::fs::write(schedule_of(&scratch), if empty { b"{}".to_vec() } else { old }).expect("the phone writes");
+            if !empty {
+                the_phone_reviews(&scratch, &two, 0);
+            }
+            assert!(state.grade_card(&other, review::Grade::Good));
+            let written = json_of(&scratch);
+            let reps = |id: &str| written["cards"][id]["reps"].clone();
+            assert_eq!((reps(&one), reps(&two), reps(&other)), (1.into(), if empty { 0 } else { 5 }.into(), 1.into()), "empty: {empty}");
         }
     }
 

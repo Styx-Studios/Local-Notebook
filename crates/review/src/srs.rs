@@ -312,23 +312,34 @@ fn reviewed_on(card: &CardState) -> Option<NaiveDate> {
     due.checked_sub_signed(Duration::try_days(card.interval.round() as i64)?)
 }
 
-/// `theirs`, the file as another program (the phone, another window) left it, with what the person did here: the cards
-/// in `touched`, as `ours` has them. Everything else is the file's.
+/// Whether `one` has a later review than `other`. The file tells the day and no more; on the same day, the one with more
+/// lapses, then more repetitions: every grade adds to one or the other, so of two states of a card it is the later.
+fn newer(one: &CardState, other: &CardState) -> bool {
+    let key = |card: &CardState| (reviewed_on(card), card.lapses, card.reps);
+    key(one) > key(other)
+}
+
+/// `theirs`, the file as another program (the phone, another window) left it, made one with `ours`.
 ///
-/// A card reviewed on both sides keeps the later review. The file tells the day and no more, so on the same day it is
-/// the one made here.
+/// The phone writes its whole map from memory, so its file may be older than what this window already wrote: every card
+/// keeps its later review ([`newer`]), and one that is reviewed here and not in the file goes back in. For the cards in
+/// `touched`, graded here since the last write, a tie in the day is enough. A suspension has no date: the file's stands,
+/// unless it was made here since the last write, or its copy of the card is an old one.
 pub fn merge(mut theirs: SrsFile, ours: &SrsFile, touched: &BTreeMap<String, Touched>) -> SrsFile {
-    for (id, touched) in touched {
-        let Some(mine) = ours.cards.get(id) else { continue };
+    for (id, mine) in &ours.cards {
+        let touched = touched.get(id).copied().unwrap_or_default();
         let Some(card) = theirs.cards.get_mut(id) else {
-            theirs.cards.insert(id.clone(), mine.clone());
+            if touched != Touched::default() || mine.suspended || reviewed_on(mine).is_some() {
+                theirs.cards.insert(id.clone(), mine.clone());
+            }
             continue;
         };
-        if touched.graded && reviewed_on(mine) >= reviewed_on(card) {
+        let newer = newer(mine, card);
+        if newer || (touched.graded && reviewed_on(mine) == reviewed_on(card)) {
             (card.ease, card.interval, card.reps, card.lapses) = (mine.ease, mine.interval, mine.reps, mine.lapses);
             card.due.clone_from(&mine.due);
         }
-        if touched.parked {
+        if touched.parked || (newer && !touched.graded) {
             card.suspended = mine.suspended;
         }
     }
@@ -987,7 +998,22 @@ mod tests {
         let ours = one(CardState { suspended: true, ..base() });
         assert_eq!(merge(one(good.clone()), &ours, &parked).cards["a"], CardState { suspended: true, ..good.clone() });
         assert_eq!(merged(CardState { suspended: true, ..base() }, good.clone()), CardState { suspended: true, ..good.clone() });
-        // A card that is only in the file stays; one that is only here goes in.
+        // What this window wrote before and the file has old again: the whole card is the later copy's.
+        let nothing = BTreeMap::new();
+        let ours = CardState { suspended: true, ..good.clone() };
+        assert_eq!(merge(one(base()), &one(ours.clone()), &nothing).cards["a"], ours);
+        assert_eq!(merge(one(good.clone()), &one(CardState { suspended: true, ..base() }), &nothing).cards["a"], good);
+        // On the same day: lapses first, then repetitions, whichever side has them.
+        let lapsed = grade(&good, Grade::Again, "2026-07-19");
+        let after = grade(&lapsed, Grade::Good, "2026-07-19");
+        for (earlier, later) in [(&good, &lapsed), (&lapsed, &after), (&good, &after)] {
+            assert_eq!(merge(one(earlier.clone()), &one(later.clone()), &nothing).cards["a"], *later);
+            assert_eq!(merge(one(later.clone()), &one(earlier.clone()), &nothing).cards["a"], *later);
+            assert_eq!(merged(later.clone(), earlier.clone()), *earlier, "graded here just now");
+        }
+        // A card that is only in the file stays; one that is only here goes in, if it says anything.
+        assert!(merge(SrsFile::default(), &one(base()), &nothing).cards.is_empty());
+        assert_eq!(merge(SrsFile::default(), &one(good.clone()), &nothing).cards["a"], good);
         let theirs = SrsFile { cards: BTreeMap::from([("b".to_string(), base())]), version: 7, ..SrsFile::default() };
         let both = merge(theirs, &one(good), &graded);
         assert_eq!((both.cards.len(), both.version), (2, 7));
