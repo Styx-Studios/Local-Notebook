@@ -272,6 +272,14 @@ mod tests {
         assert_eq!(APP_ID, APP.bundle_id());
     }
 
+    /// The window takes no file (`automation::launch`): an entry that passed one would open nothing.
+    #[test]
+    fn the_desktop_entry_passes_no_argument() {
+        let entry = include_str!("../../../packaging/linux/com.localobsidian.app.desktop");
+        assert_eq!(entry.lines().find(|line| line.starts_with("Exec=")), Some("Exec=localnotebook"));
+        assert!(!entry.contains("MimeType"), "a type to open is a file to take");
+    }
+
     /// The copy of the app that tries the OpenGL driver runs `main` down to that line, so nothing may come before it.
     #[test]
     fn main_answers_the_opengl_probe_first() {
