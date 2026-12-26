@@ -262,6 +262,8 @@ pub struct VaultState {
     refused: Option<Instant>,
     /// The editor is in the middle of an IME composition: the autosave waits for it to end, or to rest.
     pub composing: bool,
+    /// The source editor had the keyboard when it was last drawn.
+    pub editor_focused: bool,
     /// The window is minimized or without the focus.
     pub away: bool,
     /// The tests of the keys: the clock writes nothing between two of them.
@@ -320,6 +322,7 @@ impl Default for VaultState {
             unsaved_since: None,
             refused: None,
             composing: false,
+            editor_focused: false,
             away: false,
             #[cfg(test)]
             no_autosave_for_test: false,

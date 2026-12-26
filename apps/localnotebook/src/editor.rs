@@ -90,6 +90,7 @@ impl Style {
 pub fn show(ui: &mut egui::Ui, state: &mut VaultState, images: &mut Images) -> EditorAction {
     // Only the source says there is one, when it is on screen.
     state.composing = false;
+    state.editor_focused = false;
     let Some(active) = state.active.clone() else {
         ui.vertical_centered(|ui| {
             ui.add_space(48.0);
@@ -329,6 +330,7 @@ fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
             .layouter(&mut layouter)
             .show(ui);
         state.composing = output.state.preedit().is_some();
+        state.editor_focused = ui.memory(|memory| memory.has_focus(editor_id));
         // The source has no label beside it (the note's title is the header, frames away): it names
         // itself, so a screen reader announces what the box is.
         let editor = output.response.response.clone().accessible_name(tl!("Note source"));

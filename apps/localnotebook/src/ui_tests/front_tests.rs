@@ -290,6 +290,39 @@ fn no_key_goes_through_a_modal_that_only_covers() {
     }
 }
 
+/// Help, Settings and About are used beside the note: once the note has the keyboard, the window's keys are its own
+/// again, and `Esc` is the note's before it is the window's.
+#[test]
+fn a_window_beside_the_note_leaves_the_keys_to_the_note_being_written() {
+    for beside in [WindowForTest::Help, WindowForTest::Settings, WindowForTest::About] {
+        let vault = vault("front-beside");
+        let mut harness = writing(&vault);
+        app(&mut harness).open_window_for_test(beside);
+        harness.run_steps(3);
+        let id = harness.get_by_role(egui::accesskit::Role::MultilineTextInput);
+        id.focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_role(egui::accesskit::Role::MultilineTextInput).is_focused());
+
+        let outline = app(&mut harness).vault.outline_open;
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::O);
+        harness.run_steps(2);
+        assert_ne!(app(&mut harness).vault.outline_open, outline, "Ctrl+Shift+O beside {beside:?}");
+
+        caret_after(&mut harness, "Resposta.\n");
+        harness.event(egui::Event::Text("[[".into()));
+        harness.run_steps(2);
+        assert!(app(&mut harness).vault.completion.is_some());
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+        assert!(app(&mut harness).vault.completion.is_none(), "the list is still open");
+        assert!(app(&mut harness).window_in_front_for_test(), "Esc closed {beside:?} and not the list");
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+        assert!(!app(&mut harness).window_in_front_for_test(), "{beside:?} is still open");
+    }
+}
+
 /// The window without the focus (or minimized) with a composition open: its text reaches the disk.
 #[test]
 fn a_composition_is_written_when_the_person_leaves_the_window() {

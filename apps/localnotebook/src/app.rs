@@ -1962,8 +1962,14 @@ impl LocalApp {
     }
 
     /// Whether a card, a dialog or a window is over the page: the window's keys are not for what is behind it.
+    ///
+    /// The Settings, the About and the Help stay open beside the note: while the note has the keyboard they cover
+    /// nothing. What asks for something (a dialog, the flashcards, the AI connection) does: its answer is about the note
+    /// that was open.
     fn covered(&self, ctx: &egui::Context) -> bool {
-        self.under_a_modal(ctx) || self.window_in_front()
+        let beside = self.settings_open || self.about_open || self.help_open;
+        let asks = self.chat.settings_open || self.dialog.is_some() || self.flashcards.open;
+        self.under_a_modal(ctx) || asks || (beside && !self.vault.editor_focused)
     }
 
     /// Takes the keyboard from the page when a window opens over it, or the note behind would still be typed in, and
@@ -1977,6 +1983,7 @@ impl LocalApp {
                 if let Some(id) = focused {
                     ctx.memory_mut(|memory| memory.surrender_focus(id));
                 }
+                self.vault.editor_focused = false;
             }
             (false, Some(before)) => {
                 self.under_a_window = None;
