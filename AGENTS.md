@@ -103,9 +103,10 @@ changing anything:** the rules below are the summary, not the whole.
   is the phone's too, and the phone writes its whole map from memory: `reconcile_srs` reads the file before every write,
   and `review::merge` keeps the later copy of each card. There is no time of review, only the day (`due` minus
   `interval`); on the same day, what was graded here since the last write, then more lapses, then more repetitions. A
-  suspension has no date at all: the file's stands, unless it was made here since the last write or its copy of the card
-  is the older one. A card's id has the note's path and the question in it: what the app changes in either goes through
-  `review::moved_cards`.
+  suspension has no date at all, and neither app can end one: a card suspended on either side stays so. (A command that
+  ends it needs a rule of its own here.) A card's id has the note's path and the question in it: what the app changes in
+  either goes through `VaultState::move_the_cards`, once; the pairs it keeps only translate a file with the old ids, and
+  one whose old id a note has again is dropped.
 - **Keyboard:** what is in front has it. `LocalApp::covered` (a modal, by egui's `top_modal_layer()`, the held dialog,
   the Settings, the About, the Help, the dialogs of a note, the flashcards, the AI connection) stops the window's keys
   and the review's; `editor_keys::behind_a_modal` stops the editor's. The Settings, the About and the Help are used
