@@ -258,6 +258,10 @@ pub struct VaultState {
     last_edit: Option<Instant>,
     /// The first change that is not on disk yet (or the last write that failed): the ceiling of the autosave.
     unsaved_since: Option<Instant>,
+    /// The save under way is one in the middle of the typing: what follows from the text waits for the pause.
+    in_the_typing: bool,
+    /// The note written in the middle of the typing, and when: the index and the schedule do not know its text yet.
+    unindexed: Option<(PathBuf, Instant)>,
     /// When a write that must leave the editor alone was not possible: the next look waits.
     refused: Option<Instant>,
     /// The editor is in the middle of an IME composition: the autosave waits for it to end, or to rest.
@@ -320,6 +324,8 @@ impl Default for VaultState {
             contents: BTreeMap::new(),
             last_edit: None,
             unsaved_since: None,
+            in_the_typing: false,
+            unindexed: None,
             refused: None,
             composing: false,
             editor_focused: false,
@@ -399,6 +405,7 @@ impl VaultState {
         self.srs_unread = false;
         self.srs_dirty = false;
         self.srs_failure = None;
+        self.unindexed = None;
         self.left.clear();
         self.root = Some(root);
         self.active = None;
@@ -435,6 +442,7 @@ impl VaultState {
             }
         }
         self.index = vault::index::build(&self.files, &self.contents);
+        self.unindexed = None;
         self.tree_generation = self.tree_generation.wrapping_add(1);
         // The notes changed under the results: the next frame that draws the panel searches again.
         self.search.invalidate();
@@ -624,6 +632,7 @@ impl VaultState {
     pub fn save(&mut self) -> io::Result<Saved> {
         let Some(path) = self.active.clone() else { return Ok(Saved::Written) };
         if !self.dirty {
+            self.catch_up_with_the_text();
             return Ok(Saved::Written);
         }
         match self.disk_state(&path)? {
@@ -652,9 +661,19 @@ impl VaultState {
         self.record_write(path);
         self.contents.insert(path.to_path_buf(), self.buffer.clone());
         self.dirty = false;
-        self.last_edit = None;
+        let edited = self.last_edit.take();
+        // Rebuilding the index of a big vault takes longer than a frame: not between two keystrokes.
+        self.unindexed = Some((path.to_path_buf(), edited.unwrap_or_else(Instant::now)));
+        if !self.in_the_typing {
+            self.catch_up_with_the_text();
+        }
+    }
+
+    /// Brings the index and the review schedule up to the text that was written in the middle of the typing.
+    fn catch_up_with_the_text(&mut self) {
+        let Some((path, _)) = self.unindexed.take() else { return };
         self.index = vault::index::build(&self.files, &self.contents);
-        self.sync_note_srs(path);
+        self.sync_note_srs(&path);
     }
 
     /// Notes `path` as written (or moved away) by this window, now.
@@ -841,7 +860,8 @@ impl VaultState {
     /// window asks for one at this moment, so an edit with no keystroke after it (a task ticked in
     /// the reading view, the chat's insert) still reaches the disk.
     pub fn autosave_due_in(&self) -> Option<Duration> {
-        self.next_autosave().map(|(wait, _)| wait)
+        let write = self.next_autosave().map(|(wait, _)| wait);
+        write.or_else(|| self.unindexed.as_ref().filter(|_| !self.dirty).map(|(_, edited)| AUTOSAVE_AFTER.saturating_sub(edited.elapsed())))
     }
 
     /// How long until the autosave is due, and whether that write must leave the editor alone.
@@ -869,14 +889,22 @@ impl VaultState {
     /// an IME composition the buffer holds text that the person has not chosen yet: nothing is written until it ends, or
     /// rests for a few seconds (less when the person left the window), and then in that same way.
     pub fn autosave(&mut self) -> bool {
-        let Some((wait, leave_the_editor)) = self.next_autosave() else { return false };
+        let Some((wait, leave_the_editor)) = self.next_autosave() else {
+            if !self.dirty && self.unindexed.as_ref().is_some_and(|(_, edited)| edited.elapsed() >= AUTOSAVE_AFTER) {
+                self.catch_up_with_the_text();
+            }
+            return false;
+        };
         let mut due = wait.is_zero();
         if due && leave_the_editor && !self.active.as_deref().is_some_and(|path| matches!(self.disk_state(path), Ok(OnDisk::Unchanged))) {
             self.refused = Some(Instant::now());
             due = false;
         }
         if due {
-            match self.save() {
+            self.in_the_typing = leave_the_editor;
+            let saved = self.save();
+            self.in_the_typing = false;
+            match saved {
                 Ok(Saved::Written) => self.message = Some(crate::i18n::tr("saved").to_string()),
                 // `save` already said where the text went.
                 Ok(Saved::Conflict(_) | Saved::Recreated(_)) => {}
@@ -2079,6 +2107,41 @@ mod tests {
         assert!(std::fs::read_to_string(&schedule).expect("written").contains("\"reps\": 1"));
     }
 
+    /// The index of a big vault takes longer than a frame: the write in the middle of the typing leaves it, and the cards,
+    /// for the pause.
+    #[test]
+    fn the_index_waits_for_the_pause_of_the_typing() {
+        let scratch = Scratch::new("autosave-index", &[("Nota.md", "um"), ("Outra.md", "# Outra")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        state.buffer = "um #novo\n\n> [!card]- Um?\n> Sim.\n".into();
+        typing_for(&mut state, AUTOSAVE_AT_LATEST);
+        assert!(state.autosave());
+        assert!(!state.dirty);
+        assert!(!state.index.tags.contains_key("novo") && state.srs.cards.is_empty(), "rebuilt between two keystrokes");
+        assert!(state.autosave_due_in().is_some_and(|wait| wait <= AUTOSAVE_AFTER), "nobody draws a frame for it");
+
+        // The next key comes first: the text waits for its own save.
+        state.buffer.push('x');
+        state.touch();
+        assert!(!state.autosave());
+        assert!(!state.index.tags.contains_key("novo"));
+        state.last_edit = Instant::now().checked_sub(AUTOSAVE_AFTER * 2);
+        assert!(state.autosave());
+        assert!(state.index.tags.contains_key("novo"));
+        assert_eq!((state.srs.cards.len(), state.autosave_due_in()), (1, None));
+
+        // No key after the write: the pause itself does it.
+        state.buffer = "um #outro".into();
+        typing_for(&mut state, AUTOSAVE_AT_LATEST);
+        assert!(state.autosave());
+        let (path, _) = state.unindexed.take().expect("pending");
+        state.unindexed = Instant::now().checked_sub(AUTOSAVE_AFTER * 2).map(|at| (path, at));
+        assert!(!state.autosave(), "nothing to write");
+        assert!(state.index.tags.contains_key("outro"));
+        assert_eq!((state.srs.cards.len(), state.autosave_due_in()), (0, None));
+    }
+
     /// Two cards of one note, and the file of their schedule.
     const TWO_CARDS: &str = "# Nota\n\n> [!card]- Um?\n> Sim.\n\n> [!card]- Dois?\n> Sim.\n";
 
@@ -2140,6 +2203,19 @@ mod tests {
         assert!(state.retry_reviews());
         assert_eq!(state.unsaved_reviews(), None);
         assert_eq!(json_of(&scratch)["cards"][&one]["reps"], 2);
+
+        // Held since the window opened: the cards of the notes are not taken for new ones, and the file comes in by itself.
+        hold();
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        state.buffer.push_str("mais\n");
+        state.touch();
+        state.save().expect("save");
+        assert!(state.srs.cards.is_empty(), "{:?}", state.srs);
+        let_go();
+        state.age_the_failed_reviews_for_test();
+        assert!(state.retry_reviews());
+        assert_eq!((state.srs.cards[&one].reps, state.srs.cards[&two].reps, state.reviews_due_in()), (2, 5, None));
     }
 
     /// The phone's reviews since this window read the file, and what this version does not know in it, stay there.
