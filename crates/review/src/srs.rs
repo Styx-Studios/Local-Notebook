@@ -346,6 +346,35 @@ pub fn merge(mut theirs: SrsFile, ours: &SrsFile, touched: &BTreeMap<String, Tou
     theirs
 }
 
+/// A card whose id changed with its note's path, or with a link in its question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub from: String,
+    pub to: String,
+    /// The note it is in now.
+    pub file: String,
+}
+
+/// The cards of the note at `file` with the text `content`, once the app itself made them `new_file` and `new_content`:
+/// the same cards, in the same order.
+pub fn moved_cards(file: &str, content: &str, new_file: &str, new_content: &str) -> Vec<Moved> {
+    let (before, after) = (crate::cards::cards_in_text(file, content), crate::cards::cards_in_text(new_file, new_content));
+    let pairs = before.into_iter().zip(after).filter(|(before, after)| before.id != after.id);
+    pairs.map(|(before, after)| Moved { from: before.id, to: after.id, file: new_file.to_string() }).collect()
+}
+
+/// Gives the schedule of each moved card to its new id, in the order they moved; of two, the later review stays. (A file
+/// that another program wrote without knowing of the rename has the old ones again.)
+pub fn follow_moves<'a>(srs: &mut SrsFile, moves: impl IntoIterator<Item = &'a Moved>) {
+    for moved in moves {
+        let Some(card) = srs.cards.remove(&moved.from) else { continue };
+        let stays = srs.cards.get(&moved.to).is_some_and(|there| !newer(&card, there) && (there.suspended || !card.suspended));
+        if !stays {
+            srs.cards.insert(moved.to.clone(), CardState { file: moved.file.clone(), ..card });
+        }
+    }
+}
+
 /// Drops the cards that belong to no note at all.
 ///
 /// A card used to be written with an empty `file` (and an older sync left them behind when a

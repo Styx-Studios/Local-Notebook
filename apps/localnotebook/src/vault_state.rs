@@ -2,7 +2,7 @@
 //! and everything that changes them. No egui here - the views read this state and hand back what
 //! the user asked for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -241,6 +241,9 @@ pub struct VaultState {
     /// The cards graded or parked since the schedule was last written: work of the person's, which nothing can rebuild
     /// (the rest of the schedule comes from the notes).
     touched: BTreeMap<String, review::Touched>,
+    /// The cards whose id changed with a rename in this session, in order. Kept after the file has the new ones: the phone
+    /// may write the old ones back.
+    moved: Vec<review::Moved>,
     /// The reviewed cards that left their notes in this session: one that comes back (a question put back as it was, a
     /// callout cut and pasted) has its schedule again.
     left: BTreeMap<String, review::CardState>,
@@ -315,6 +318,7 @@ impl Default for VaultState {
             srs_on_disk: review::SrsFile::default(),
             srs_unread: false,
             touched: BTreeMap::new(),
+            moved: Vec::new(),
             left: BTreeMap::new(),
             srs_failure: None,
             preview_cache: None,
@@ -406,6 +410,7 @@ impl VaultState {
         self.srs_dirty = false;
         self.srs_failure = None;
         self.unindexed = None;
+        self.moved.clear();
         self.left.clear();
         self.root = Some(root);
         self.active = None;
@@ -978,8 +983,14 @@ impl VaultState {
         let mut links = 0;
         let mut skipped = 0;
         // The renamed note itself is read at its new path.
-        let notes: Vec<PathBuf> = self.files.iter().map(|file| if file.path == path { renamed.to_path_buf() } else { file.path.clone() }).collect();
-        for note in notes {
+        let mut notes: Vec<(PathBuf, String)> = self
+            .files
+            .iter()
+            .map(|file| (if file.path == path { renamed.to_path_buf() } else { file.path.clone() }, file.relative_path.clone()))
+            .collect();
+        // It goes first: its cards have other ids from here on, whatever becomes of the links.
+        notes.sort_by_key(|(note, _)| note != renamed);
+        for (note, mut relative) in notes {
             let text = match vault::read_note(&note) {
                 Ok(text) => text,
                 // Deleted (or its folder moved) outside: it stays that way.
@@ -990,12 +1001,20 @@ impl VaultState {
                     continue;
                 }
             };
+            if note == renamed {
+                let folder = relative.rfind('/').map_or("", |slash| &relative[..=slash]);
+                let new = format!("{folder}{new_name}.md");
+                self.moved.extend(review::moved_cards(&relative, &text, &new, &text));
+                relative = new;
+            }
             let (rewritten, count) = localnotebook_md::rewrite::rewrite(&text, old_name, &new_name);
             if count == 0 {
                 continue;
             }
             vault::write_atomic(&note, &rewritten)?;
             self.record_write(&note);
+            // A question with the link in it is another question to the schedule.
+            self.moved.extend(review::moved_cards(&relative, &text, &relative, &rewritten));
             if note == renamed {
                 // The note linked itself: the editor shows it as it now is on disk, so the next
                 // edit is not taken for another program's change.
@@ -1233,6 +1252,10 @@ impl VaultState {
         let review::srs::Loaded { file, dropped, unreadable, missing } = review::srs::load(&path);
         // Without a file that says something, the window's schedule is the only one.
         let mut news = !missing && file != self.srs_on_disk;
+        let mut theirs = file.clone();
+        if notes_changed || news || self.srs_unread {
+            self.follow_the_renames(&mut theirs);
+        }
         match unreadable {
             None => {}
             Some(review::srs::Unreadable::KeptAs(kept)) => {
@@ -1252,7 +1275,7 @@ impl VaultState {
                 return false;
             }
         }
-        let mut next = if news { review::merge(file.clone(), &self.srs, &self.touched) } else { self.srs.clone() };
+        let mut next = if news { review::merge(theirs, &self.srs, &self.touched) } else { self.srs.clone() };
         if notes_changed || news || self.srs_unread {
             next = self.synced(next);
         }
@@ -1281,6 +1304,28 @@ impl VaultState {
             self.message = Some(reason.clone());
         }
         self.srs_failure = Some((reason, Instant::now()));
+    }
+
+    /// The cards of the notes renamed here, by the ids they have now: in the window's schedule, in `file`, and in what the
+    /// person did since the last write. An old id that a note has again is that note's.
+    fn follow_the_renames(&mut self, file: &mut review::SrsFile) {
+        if self.moved.is_empty() {
+            return;
+        }
+        let mut declared = BTreeSet::new();
+        for note in &self.files {
+            if let Some(content) = self.contents.get(&note.path) {
+                declared.extend(review::cards_in_text(&note.relative_path, content).into_iter().map(|card| card.id));
+            }
+        }
+        let moves: Vec<&review::Moved> = self.moved.iter().filter(|moved| !declared.contains(&moved.from)).collect();
+        review::follow_moves(file, moves.iter().copied());
+        review::follow_moves(&mut self.srs, moves.iter().copied());
+        for moved in moves {
+            if let Some(touched) = self.touched.remove(&moved.from) {
+                self.touched.insert(moved.to.clone(), touched);
+            }
+        }
     }
 
     /// `srs` with exactly the cards the notes declare.
@@ -2272,6 +2317,71 @@ mod tests {
             let reps = |id: &str| written["cards"][id]["reps"].clone();
             assert_eq!((reps(&one), reps(&two), reps(&other)), (1.into(), if empty { 0 } else { 5 }.into(), 1.into()), "empty: {empty}");
         }
+    }
+
+    /// The id of a card has the path of its note, and its question may have a link: a rename changes both, and the
+    /// schedule goes with the card.
+    #[test]
+    fn a_rename_takes_the_schedule_of_the_cards_along() {
+        let own = "# Nota\n\n> [!card]- O que diz [[Nota]]?\n> Sim.\n\n> [!card] Frase\n> Um ==termo== e ==outro==.\n";
+        let scratch = Scratch::new("srs-rename", &[("Pasta/Nota.md", own), ("Outra.md", "> [!card]- E [[Nota]]?\n> Sim.\n")]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Pasta/Nota.md"));
+        let ids: Vec<String> = state.srs.cards.keys().cloned().collect();
+        assert_eq!(ids.len(), 4);
+        for id in &ids {
+            assert!(state.grade_card(id, review::Grade::Good));
+        }
+        let old = std::fs::read(schedule_of(&scratch)).expect("the schedule the phone knows");
+        let all_reviewed = |state: &VaultState, note: &str| {
+            let written = json_of(&scratch);
+            let cards = written["cards"].as_object().expect("cards");
+            assert_eq!(cards.len(), 4, "{written}");
+            assert!(cards.values().all(|card| card["reps"] == 1), "{written}");
+            assert_eq!(cards.values().filter(|card| card["file"] == note).count(), 3, "{written}");
+            assert_eq!(state.srs.cards.len(), 4);
+        };
+        state.rename_active("Nova").expect("renamed");
+        all_reviewed(&state, "Pasta/Nova.md");
+        // The phone, which has not seen the rename, writes the old cards back.
+        std::fs::write(schedule_of(&scratch), &old).expect("the phone writes");
+        state.reload().expect("reload");
+        all_reviewed(&state, "Pasta/Nova.md");
+        // Again, and back to the first name: nothing of the way there is left.
+        state.rename_active("Outro nome").expect("renamed");
+        state.rename_active("Nota").expect("renamed");
+        all_reviewed(&state, "Pasta/Nota.md");
+        assert_eq!(state.srs.cards.keys().cloned().collect::<Vec<_>>(), ids);
+
+        // The old name is free: a new note with it, and the same question, has cards of its own.
+        state.rename_active("Nova").expect("renamed");
+        std::fs::write(scratch.0.join("Pasta/Nota.md"), "> [!card] Frase\n> Um ==termo== e ==outro==.\n").expect("a new note");
+        state.reload().expect("reload");
+        let new: Vec<_> = state.srs.cards.values().filter(|card| card.file == "Pasta/Nota.md").map(|card| card.reps).collect();
+        assert_eq!((new, state.srs.cards.len()), (vec![0, 0], 6));
+    }
+
+    /// Reviews that could not be written when the note was renamed go with it.
+    #[test]
+    fn a_rename_takes_the_reviews_that_are_not_on_disk() {
+        let scratch = Scratch::new("srs-rename-stuck", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        let (file, away) = (schedule_of(&scratch), scratch.0.join(".openobsidian/away"));
+        std::fs::rename(&file, &away).expect("away");
+        std::fs::create_dir(&file).expect("what cannot be read as a file");
+        let one = card(&state, "Um?");
+        assert!(!state.grade_card(&one, review::Grade::Good));
+        state.rename_active("Nova").expect("renamed");
+        assert!(state.unsaved_reviews().is_some());
+        std::fs::remove_dir(&file).expect("gone");
+        std::fs::rename(&away, &file).expect("back");
+        state.age_the_failed_reviews_for_test();
+        assert!(state.retry_reviews());
+        let written = json_of(&scratch);
+        let cards = written["cards"].as_object().expect("cards");
+        assert_eq!((cards.len(), &written["cards"][card(&state, "Um?")]["reps"]), (2, &1.into()), "{written}");
+        assert!(cards.values().all(|card| card["file"] == "Nova.md"), "{written}");
     }
 
     /// While a code fence is being typed above the cards, everything below it is code for a moment.

@@ -116,9 +116,14 @@ struct Callout {
 
 /// The cards `content` declares, in document order.
 pub fn extract_cards(relative_path: &str, content: &str) -> Vec<ExtractedCard> {
-    let mut out = Vec::new();
     // A card written inside a code fence is documentation about cards, not a card.
-    for callout in parse_callouts(&strip_fences(content).0, 0) {
+    cards_in_text(relative_path, &strip_fences(content).0)
+}
+
+/// Every card written in `content`, the ones inside code fences too.
+pub fn cards_in_text(relative_path: &str, content: &str) -> Vec<ExtractedCard> {
+    let mut out = Vec::new();
+    for callout in parse_callouts(content, 0) {
         let is_card = CARD_TYPES.contains(&callout.kind.as_str());
         let is_mnemonic = MNEMONIC_TYPES.contains(&callout.kind.as_str());
         if !is_card && !is_mnemonic {
