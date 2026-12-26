@@ -313,6 +313,30 @@ fn switching_vaults_does_not_lose_reviews() {
     assert_eq!(app(&mut harness).vault.srs_stats().total, 0, "the cards of the other vault");
 }
 
+/// The text went to a conflict copy and the reviews could not be written: the switch waits for them, and says both.
+#[test]
+fn a_switch_with_a_conflict_still_asks_about_the_reviews() {
+    let (vault, other) =
+        (Scratch::new("reviews-conflict", &[("Nota.md", CARD)]), Scratch::new("reviews-conflict-other", &[("Outra.md", "# Outra\n")]));
+    let mut harness = quiet_shell_on(&vault, "Nota.md", ViewMode::Edit);
+    let file = block_the_schedule(&vault);
+    grade(&mut harness);
+    type_in(&mut harness, "meu");
+    std::fs::write(vault.0.join("Nota.md"), CARD.replace("Resposta", "De fora")).expect("another program's");
+    app(&mut harness).open_vault_for_test(other.0.clone());
+    harness.run();
+    assert_eq!(dialog(&harness).as_deref(), Some("The review schedule could not be saved"));
+    let said: Vec<String> = harness.query_all_by_label_contains("(conflict ").filter_map(|node| node.value()).collect();
+    assert!(said.iter().any(|text| text.contains("review schedule")), "{said:?}");
+    assert_eq!(app(&mut harness).vault.root.as_deref(), Some(vault.0.as_path()));
+
+    std::fs::remove_dir(&file).expect("the cause goes away");
+    harness.get_by_label("Try again").click();
+    harness.run();
+    assert_eq!(app(&mut harness).vault.root.as_deref(), Some(other.0.as_path()), "the switch did not go on");
+    assert!(read(&file).contains("\"reps\": 1"));
+}
+
 /// "Try again" reads a schedule that could not be read before, and writes the reviews.
 #[test]
 fn try_again_writes_the_reviews_once_the_schedule_can_be_read() {

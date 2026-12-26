@@ -29,9 +29,7 @@ use crate::vault_state::{VaultState, ViewMode};
 mod closing;
 mod commands;
 
-#[cfg(test)]
-use closing::Work;
-use closing::{After, Held, Pending};
+use closing::{After, Held, Pending, Work};
 
 /// A small dialog the page opens on top of itself.
 enum Dialog {
@@ -1513,7 +1511,15 @@ impl LocalApp {
         let mut moved = None;
         if self.vault.dirty || self.vault.unsaved_reviews().is_some() {
             match self.write_pending() {
-                Ok(notice) => moved = notice,
+                Ok(notice) => {
+                    // The text is on disk and the reviews are not: the switch waits for them, and the dialog says both.
+                    if let (Some(notice), Some(reason)) = (&notice, self.vault.unsaved_reviews()) {
+                        let reason = format!("{} {reason}", notice.text);
+                        self.set_held(Held::Unsaved { work: Work::Reviews, reason, then: Pending::OpenVault(path) });
+                        return;
+                    }
+                    moved = notice;
+                }
                 Err(unwritten) => {
                     self.set_held(unwritten.held(Pending::OpenVault(path)));
                     return;
