@@ -204,8 +204,7 @@ mod tests {
 
     impl Vault {
         fn new(tag: &str, notes: &[(&str, &str)], open: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("localnotebook-chat-notes-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
+            let root = crate::scratch::folder(tag);
             for (relative, text) in notes {
                 let path = root.join(relative);
                 std::fs::create_dir_all(path.parent().expect("a parent")).expect("dir");

@@ -70,6 +70,11 @@ pub struct Stream {
 impl Stream {
     /// Starts the request on a worker thread. The UI polls [`Stream::poll`] every frame.
     pub fn start(conn: Connection, history: Vec<Msg>) -> Self {
+        Self::spawn(move |on_delta| local_ai::chat_stream(&APP, &conn, &history, on_delta))
+    }
+
+    /// [`Stream::start`] over `request`, which hands each piece to the callback it gets and returns the whole answer.
+    fn spawn(request: impl FnOnce(&mut dyn FnMut(&str)) -> Result<String, String> + Send + 'static) -> Self {
         let (deltas_tx, deltas) = channel();
         let (done_tx, done) = channel();
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -77,7 +82,7 @@ impl Stream {
         std::thread::Builder::new()
             .name("ai-chat".into())
             .spawn(move || {
-                let result = local_ai::chat_stream(&APP, &conn, &history, |delta| {
+                let result = request(&mut |delta| {
                     // A closed channel means the panel was closed: stop spending the user's tokens.
                     if stop.load(std::sync::atomic::Ordering::Relaxed) {
                         return;
@@ -394,10 +399,9 @@ mod tests {
     fn a_stream_that_never_started_reports_nothing() {
         // The channels close when the worker is gone; the panel must read that as "no news" and
         // keep the error path to the `done` channel.
-        let stream = Stream::start(
-            Connection { id: "x".into(), provider: "custom".into(), label: "x".into(), base_url: String::new(), model: "m".into() },
-            Vec::new(),
-        );
+        let conn = Connection { id: "x".into(), provider: "custom".into(), label: "x".into(), base_url: String::new(), model: "m".into() };
+        // The key is given: `Stream::start` would look for it in the keychain of whoever runs the tests.
+        let stream = Stream::spawn(move |on_delta| local_ai::chat_stream_with_key(&APP, &conn, "k", &[], on_delta));
         let mut finished = None;
         for _ in 0..200 {
             let (_, done) = stream.poll();

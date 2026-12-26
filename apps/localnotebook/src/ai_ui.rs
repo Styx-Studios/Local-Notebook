@@ -9,6 +9,7 @@ use craft_ai_ui as ui;
 use localnotebook_ai as ai;
 
 use crate::i18n;
+use crate::system;
 use crate::tl;
 use crate::vault_state::VaultState;
 
@@ -61,7 +62,7 @@ impl Default for Chat {
             connection: None,
             stream: None,
             models_job: None,
-            backend: Box::new(ai::Stream::start),
+            backend: Box::new(system::ask),
             attached: Vec::new(),
         }
     }
@@ -73,7 +74,7 @@ impl Chat {
     pub fn load(&mut self) {
         #[cfg(test)]
         STORE_READS.with(|reads| reads.set(reads.get() + 1));
-        match ai::connections() {
+        match system::connections() {
             Ok(all) => self.connection = all.into_iter().next(),
             Err(error) => log::warn!("ai: cannot read the connections: {error}"),
         }
@@ -294,12 +295,7 @@ impl Chat {
     /// Stores the connection (key in the keychain) and keeps it in use.
     fn save(&mut self, draft: ui::ConnectionDraft, key: String) {
         let connection = connection_of(&draft);
-        if let Err(error) = connection.set_key(&ai::APP, &key) {
-            log::warn!("ai: cannot store the key: {error}");
-            self.connections.failed(error);
-            return;
-        }
-        match ai::save(std::slice::from_ref(&connection)) {
+        match system::save_connection(&connection, &key) {
             Ok(()) => {
                 self.connection = Some(connection);
                 self.panel.clear();
@@ -307,7 +303,10 @@ impl Chat {
                 self.connections.saved();
                 self.settings_open = false;
             }
-            Err(error) => self.connections.failed(error),
+            Err(error) => {
+                log::warn!("ai: cannot store the connection: {error}");
+                self.connections.failed(error);
+            }
         }
     }
 
@@ -320,7 +319,7 @@ impl Chat {
         std::thread::Builder::new()
             .name("ai-models".into())
             .spawn(move || {
-                let _ = sender.send(ai::models(&connection, &key));
+                let _ = sender.send(system::models(&connection, &key));
             })
             .map_err(|error| log::warn!("ai: cannot start the models thread: {error}"))
             .ok();
@@ -474,9 +473,7 @@ mod tests {
 
     /// A vault of one note on disk, removed when the test ends.
     fn scratch(tag: &str, notes: &[(&str, &str)]) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("localnotebook-ai-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("scratch dir");
+        let root = crate::scratch::folder(tag);
         for (name, text) in notes {
             std::fs::write(root.join(name), text).expect("write note");
         }

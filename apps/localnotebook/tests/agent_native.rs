@@ -49,7 +49,12 @@ fn binary(tmp: &TestTokenDir) -> Command {
     let mut cmd = Command::new(&exe);
     tmp.isolate(&mut cmd, &channel());
     let config = home.join("config");
+    // The updater checks nothing and keeps its files there; it has to exist.
+    let updates = home.join("updates");
+    std::fs::create_dir_all(&updates).expect("updates");
     cmd.env("APPDATA", &config)
+        .env("LOCALAPPDATA", home.join("local"))
+        .env("CRAFT_UPDATE_TEST_DIR", &updates)
         .env("XDG_CONFIG_HOME", &config)
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))

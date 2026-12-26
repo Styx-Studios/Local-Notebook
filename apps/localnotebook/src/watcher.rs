@@ -108,8 +108,7 @@ mod tests {
 
     #[test]
     fn the_folder_a_write_back_recreated_is_an_own_write_and_a_gone_folder_is_not() {
-        let root = std::env::temp_dir().join(format!("localnotebook-watch-own-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::scratch::folder("watch-own");
         std::fs::create_dir_all(root.join("Pasta")).expect("folder");
         let own = root.join("Pasta").join("Nota.md");
 
@@ -124,7 +123,6 @@ mod tests {
         assert!(!all_own_writes(&[root.join("Velha.md"), root.join("Terceira.md")], &moved), "a note the rename did not touch is news");
         std::fs::remove_dir_all(root.join("Pasta")).expect("remove");
         assert!(!all_own_writes(&[root.join("Pasta")], mine), "a folder that went away is news");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

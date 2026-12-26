@@ -1197,9 +1197,11 @@ mod tests {
         Faces { regular: Face::new(epaint_default_fonts::UBUNTU_LIGHT), mono: Face::new(epaint_default_fonts::HACK_REGULAR), fallbacks: Vec::new() }
     }
 
-    /// A scratch file the test removes.
+    /// A scratch file the test removes, with a name no other call gets.
     fn scratch(name: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("localnotebook-pdf-{name}-{}.pdf", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("localnotebook-pdf-{name}-{}-{next}.pdf", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
     }

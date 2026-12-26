@@ -304,7 +304,7 @@ impl Flashcards {
         self.error = None;
         self.created = None;
         self.started = Some(Instant::now());
-        self.status = Status::Asking(Box::new(ai::Stream::start(connection, history)));
+        self.status = Status::Asking(Box::new(crate::system::ask(connection, history)));
     }
 
     /// Puts the dialog in the "asking" state over a stream the test feeds (no provider, no network).

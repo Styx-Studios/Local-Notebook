@@ -170,16 +170,16 @@ impl LocalApp {
         let prefs = Prefs::load();
         i18n::set_language(&prefs.language);
         let mut app = Self::build(&cc.egui_ctx, frame, prefs);
+        app.persist = true;
         app.chat.load();
+        app.set_up_the_capture(&cc.egui_ctx);
         app
     }
 
     /// The app the headless tests drive: no window, and nothing written to the user's settings file.
     #[cfg(test)]
     pub(crate) fn for_test(ctx: &egui::Context, prefs: Prefs) -> Self {
-        let mut app = Self::build(ctx, craft_window::Frame::Desktop, prefs);
-        app.persist = false;
-        app
+        Self::build(ctx, craft_window::Frame::Desktop, prefs)
     }
 
     /// Opens a vault the way the app does at start (the QA shots need a window with notes in it).
@@ -241,20 +241,15 @@ impl LocalApp {
         }
     }
 
-    /// The update card as the UI test sees it: a release far ahead, with the launcher's version
-    /// choices read from a file that does not exist (the user's own pins are not the test's).
+    /// The update card as the UI test sees it: a release far ahead.
     #[cfg(test)]
     fn offer_update_for_test(&mut self) {
-        let pins = std::env::temp_dir().join(format!("localnotebook-ui-pins-{}.json", std::process::id()));
-        let _ = std::fs::remove_file(&pins);
-        let mut updater = Updater::new(&APP, env!("CARGO_PKG_VERSION")).with_pins_path(pins);
-        updater.offer(craft_update::Release {
+        self.updater.offer_without_a_pause(craft_update::Release {
             tag: "v99.0.0".to_string(),
             name: "Local Notebook v99.0.0".to_string(),
             html_url: "https://example.invalid/local-obsidian-v99".to_string(),
             ..Default::default()
         });
-        self.updater = updater;
     }
 
     /// The app over `prefs`, on a context whose fonts and styles are installed (the tests build it without a window).
@@ -272,14 +267,15 @@ impl LocalApp {
         vault.split = prefs.split;
         vault.zoom = prefs.zoom;
 
-        let mut app = Self {
-            updater: Updater::new(&APP, env!("CARGO_PKG_VERSION")),
+        Self {
+            updater: crate::system::updater(),
             pickers: Pickers::default(),
             frame,
             about_open: false,
             settings_open: false,
             palette: craft_palette::Palette::default(),
-            persist: true,
+            // Turned on by `new` alone.
+            persist: false,
             help_open: false,
             language: prefs.language.clone(),
             restore_pending: prefs.last_vault.is_some(),
@@ -300,11 +296,7 @@ impl LocalApp {
             dialog: None,
             // The user's connection is read by `new`, not here: the app the tests build stays off it.
             chat: Chat::default(),
-            qa_shot: crate::legacy::env_var_os("QA_SHOT").map(|path| QaShot {
-                path: PathBuf::from(path),
-                frames: crate::legacy::env_var("QA_FRAMES").and_then(|frames| frames.parse().ok()).unwrap_or(40),
-                taken: false,
-            }),
+            qa_shot: None,
             control: None,
             roots: None,
             held: None,
@@ -316,42 +308,50 @@ impl LocalApp {
             refocus: None,
             held_escape: false,
             close_without_saving: false,
-        };
+        }
+    }
 
+    /// The window of a QA run (see [`QaShot`]), as the `LOCALNOTEBOOK_QA_*` variables ask. Only `new` calls it: they may
+    /// name a real vault, which is no business of a test.
+    fn set_up_the_capture(&mut self, ctx: &egui::Context) {
+        self.qa_shot = crate::legacy::env_var_os("QA_SHOT").map(|path| QaShot {
+            path: PathBuf::from(path),
+            frames: crate::legacy::env_var("QA_FRAMES").and_then(|frames| frames.parse().ok()).unwrap_or(40),
+            taken: false,
+        });
         // `LOCALNOTEBOOK_QA_VAULT` opens a vault before the first frame - the capture has no hands to
         // click with - and `LOCALNOTEBOOK_QA_NOTE` opens a note by name inside it.
         if let Some(view) = crate::legacy::env_var("QA_VIEW") {
-            app.vault.view = ViewMode::from_key(&view);
+            self.vault.view = ViewMode::from_key(&view);
         }
         if crate::legacy::env_var_os("QA_TAGS_OPEN").is_some() {
-            app.vault.tags_open = true;
+            self.vault.tags_open = true;
         }
         // `LOCALNOTEBOOK_QA_THEME=light|dark|system` picks the theme of the capture: the machine's
         // own theme would make two runs (and two reviewers) disagree.
         if let Some(theme) = crate::legacy::env_var("QA_THEME") {
-            app.prefs.theme = ThemeMode::from_id(&theme);
-            apply_theme(ctx, app.prefs.theme);
+            self.prefs.theme = ThemeMode::from_id(&theme);
+            apply_theme(ctx, self.prefs.theme);
         }
         if let Some(vault) = crate::legacy::env_var_os("QA_VAULT") {
-            app.restore_pending = false;
-            app.open_vault(PathBuf::from(vault));
+            self.restore_pending = false;
+            self.open_vault(PathBuf::from(vault));
             if let Some(name) = crate::legacy::env_var_os("QA_NOTE") {
                 let wanted = name.to_string_lossy().to_string();
-                if let Some(note) = app.vault.files.iter().find(|note| note.name.eq_ignore_ascii_case(&wanted)) {
+                if let Some(note) = self.vault.files.iter().find(|note| note.name.eq_ignore_ascii_case(&wanted)) {
                     let path = note.path.clone();
-                    app.vault.open_note(&path);
+                    self.vault.open_note(&path);
                 }
             }
             // `LOCALNOTEBOOK_QA_CONNECTIONS=1` opens the connection map at that note: the capture
             // has no hands to reach the menu with.
             if crate::legacy::env_var_os("QA_CONNECTIONS").is_some()
-                && let Some(active) = app.vault.active.clone()
+                && let Some(active) = self.vault.active.clone()
             {
-                app.connections_open = true;
-                app.connections.start_from(&active);
+                self.connections_open = true;
+                self.connections.start_from(&active);
             }
         }
-        app
     }
 
     /// One picture of the real window, for the visual QA run (see [`QaShot`]).

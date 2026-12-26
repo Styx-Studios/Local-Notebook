@@ -87,11 +87,10 @@ mod tests {
     #[test]
     fn a_file_that_is_not_an_image_is_marked_failed() {
         let mut images = Images::default();
-        let path = std::env::temp_dir().join(format!("localnotebook-not-image-{}.png", std::process::id()));
+        let path = crate::scratch::folder("not-image").join("a.png");
         std::fs::write(&path, b"isto nao e um png").expect("write");
         let ctx = egui::Context::default();
         assert!(images.texture(&ctx, &path).is_none());
         assert!(images.failed.contains(&path));
-        let _ = std::fs::remove_file(&path);
     }
 }

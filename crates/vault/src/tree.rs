@@ -281,7 +281,9 @@ mod tests {
 
     #[test]
     fn a_scan_lists_notes_and_documents_and_nothing_else() {
-        let root = std::env::temp_dir().join(format!("localnotebook-tree-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("localnotebook-tree-{}-{next}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("scratch dir");
         for (name, body) in [("Nota.md", "# Nota"), ("protocolo.pdf", "%PDF-1.4"), ("foto.png", "PNG"), (".oculto.md", "# nope")] {

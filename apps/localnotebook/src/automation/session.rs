@@ -630,8 +630,7 @@ mod tests {
 
     /// A vault with two notes and a link between them; returns its folder.
     fn vault(tag: &str) -> PathBuf {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("localnotebook-auto-{tag}-{}-{nanos}", std::process::id()));
+        let dir = crate::scratch::folder(tag);
         std::fs::create_dir_all(dir.join("Pasta")).expect("scratch");
         std::fs::write(dir.join("Alfa.md"), "# Alfa\n\nVeja [[Beta]], [[NaoExiste]] e #projeto.\n").expect("note");
         std::fs::write(dir.join("Pasta/Beta.md"), "# Beta\n\nUm cartão?\n\nQ: pergunta\nA: resposta\n").expect("note");
@@ -724,9 +723,7 @@ mod tests {
 
     /// A folder beside the vaults holding a note and a text file nobody may reach without roots.
     fn outside(tag: &str) -> PathBuf {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("localnotebook-outside-{tag}-{}-{nanos}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("scratch");
+        let dir = crate::scratch::folder(tag);
         std::fs::write(dir.join("Segredo.md"), SECRET).expect("note");
         std::fs::write(dir.join("perfil.txt"), SECRET).expect("file");
         dir
@@ -921,8 +918,7 @@ mod tests {
     #[test]
     fn a_note_reached_by_an_alias_of_the_vault_answers_in_the_vault_form() {
         let dir = vault("alias");
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let alias = std::env::temp_dir().join(format!("localnotebook-alias-{}-{nanos}", std::process::id()));
+        let alias = crate::scratch::folder("alias").join("link");
         // A link outside the vault that leads into it: a junction on Windows (no privilege needed).
         if let Err(why) = folder_link(&dir, &alias) {
             panic!("could not make a folder link or a junction: {why}");
@@ -1031,9 +1027,7 @@ mod tests {
             assert!(s.vault.attachment_bytes(hidden).is_none(), "{hidden}");
         }
         assert!(s.vault.attachment_bytes("_attachments/dentro.png").is_some());
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let target = std::env::temp_dir().join(format!("localnotebook-export-hidden-{}-{nanos}", std::process::id()));
-        std::fs::create_dir_all(&target).expect("scratch");
+        let target = crate::scratch::folder("export");
         let html = exec(&mut s, "file.export_html", json!({"path": target.join("Fotos.html").to_string_lossy()})).unwrap();
         assert_eq!(html["images"], 1, "{html}");
         assert_eq!(html["skipped"], 4, "{html}");
@@ -1169,8 +1163,7 @@ mod tests {
             assert!(s.vault.attachment_bytes(&absolute).is_none());
         }
 
-        let target = std::env::temp_dir().join(format!("localnotebook-export-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&target).expect("scratch");
+        let target = crate::scratch::folder("export");
         let html = exec(&mut s, "file.export_html", json!({"path": target.join("Fotos.html").to_string_lossy()})).unwrap();
         assert_eq!(html["images"], 1, "{html}");
         assert_eq!(html["skipped"], outside_found, "{html}");

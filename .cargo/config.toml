@@ -2,7 +2,9 @@
 xtask = "run --package xtask --"
 
 [env]
-# As fontes vendored (assets/craft-fonts) entram em todo build e teste, local e CI iguais: sem isto,
-# testes de UI com CJK/árabe/símbolos falham por glifo só na máquina local. Uma variável já definida
-# no ambiente vence (cargo não sobrescreve sem `force`).
+# The vendored fonts (assets/craft-fonts) are in every build and test, the same here and in the CI: without this, UI
+# tests with CJK, Arabic or symbols fail for a missing glyph on a local machine only. A variable the environment
+# already has wins (cargo does not replace it without `force`).
 CRAFT_FONTS_DIR = { value = "assets/craft-fonts", relative = true }
+# Each UI test holds a whole window: a machine with many cores would hold too many at once.
+RUST_TEST_THREADS = "4"

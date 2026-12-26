@@ -36,9 +36,12 @@ mod panels;
 mod pickers;
 mod prefs;
 mod review_ui;
+#[cfg(test)]
+mod scratch;
 mod sidebar;
 mod slash;
 mod suite_entry;
+mod system;
 mod templates;
 mod theme;
 mod vault_state;
@@ -119,7 +122,7 @@ fn main() -> eframe::Result {
     }
     // The product was renamed (Local Obsidian -> Local Notebook): move the old-named folders over
     // once, before anything reads them.
-    legacy::migrate_all();
+    system::migrate_old_names();
     // Nothing but these flags is accepted: a born app grows its own arguments here (a library
     // directory, files to import, .) and rejects what it does not know.
     // Agent-native: `mcp`, `run` e `commands` saem antes da janela; o `--control PORT` e as

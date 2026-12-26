@@ -223,7 +223,10 @@ mod tests {
 
     impl Scratch {
         fn new(tag: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("localnotebook-atomic-{tag}-{}", std::process::id()));
+            // A folder per call: the process alone is not enough for two tests with one tag.
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let next = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("localnotebook-atomic-{tag}-{}-{next}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).expect("scratch dir");
             Self(path)

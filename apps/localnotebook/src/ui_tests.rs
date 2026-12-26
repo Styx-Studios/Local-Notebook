@@ -22,9 +22,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str, notes: &[(&str, &str)]) -> Self {
-        let root = std::env::temp_dir().join(format!("localnotebook-ui-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("scratch dir");
+        let root = crate::scratch::folder(tag);
         for (relative, text) in notes {
             let path = root.join(relative);
             if let Some(parent) = path.parent() {
@@ -1282,9 +1280,7 @@ fn a_link_to_a_note_is_a_link_and_one_that_points_at_nothing_is_not() {
 fn the_chat_panel_shows_the_suite_panel() {
     // The panel is the suite's component now: header with the model, the roll, the composer and the
     // actions, drawn the same way in every app.
-    let root = std::env::temp_dir().join(format!("localnotebook-chat-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).expect("scratch dir");
+    let root = crate::scratch::folder("chat");
     std::fs::write(root.join("Nota.md"), "# Nota\n\ncorpo\n").expect("write");
     let mut state = VaultState::default();
     state.open(root.clone()).expect("open the vault");
@@ -2288,8 +2284,7 @@ fn the_open_note_exports_as_a_pdf_with_selectable_text() {
     state.open(scratch.0.clone()).expect("open the vault");
     state.open_note(&scratch.0.join("Tudo.md"));
     state.refresh_preview();
-    let path = std::env::temp_dir().join(format!("localnotebook-export-{}.pdf", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let path = crate::scratch::folder("export").join("Tudo.pdf");
 
     let report = crate::app::export_note_pdf(state.preview(), "Tudo", &state, &path).expect("the export");
     assert!(report.pages >= 2, "the kitchen sink does not fit on one page: {}", report.pages);
@@ -2331,8 +2326,7 @@ fn the_exported_pdf_carries_the_picture_the_link_and_the_nested_list() {
     state.open(scratch.0.clone()).expect("open the vault");
     state.open_note(&scratch.0.join("Nota.md"));
     state.refresh_preview();
-    let path = std::env::temp_dir().join(format!("localnotebook-export-pictures-{}.pdf", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let path = crate::scratch::folder("export").join("Nota.pdf");
 
     crate::app::export_note_pdf(state.preview(), "Nota", &state, &path).expect("the export");
     let bytes = std::fs::read(&path).expect("the file");
@@ -2390,7 +2384,7 @@ fn the_tests_never_read_the_users_connections() {
 #[test]
 fn the_store_is_read_in_one_place() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    assert_eq!(production_count(&src, "ai::connections("), 1, "the store is read only by Chat::load");
+    assert_eq!(production_count(&src, "system::connections("), 1, "the store is read only by Chat::load");
 }
 
 /// How many times `needle` appears in the app's sources outside the tests: test files (`tests.rs`,

@@ -254,9 +254,7 @@ mod tests {
     }
 
     fn vault(tag: &str) -> std::path::PathBuf {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("localnotebook-mcp-{tag}-{}-{nanos}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::folder(tag);
         std::fs::write(dir.join("Alfa.md"), "# Alfa\n\nVeja [[Beta]].\n").unwrap();
         std::fs::write(dir.join("Beta.md"), "# Beta\n").unwrap();
         dir

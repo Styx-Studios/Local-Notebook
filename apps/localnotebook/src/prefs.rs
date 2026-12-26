@@ -149,23 +149,7 @@ fn prefs_path() -> Option<PathBuf> {
     if crate::legacy::env_var_os("NO_PREFS").is_some() {
         return None;
     }
-    config_dir().map(|dir| dir.join("prefs.json"))
-}
-
-/// The app's config folder, by platform convention.
-pub(crate) fn config_dir() -> Option<PathBuf> {
-    let dir = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(PathBuf::from)?.join("LocalNotebook")
-    } else if cfg!(target_os = "macos") {
-        PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/LocalNotebook")
-    } else {
-        match std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()) {
-            Some(dir) => PathBuf::from(dir),
-            None => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
-        }
-        .join("localnotebook")
-    };
-    Some(dir)
+    crate::legacy::settings_dir().map(|dir| dir.join("prefs.json"))
 }
 
 #[cfg(test)]

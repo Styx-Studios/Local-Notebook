@@ -1388,9 +1388,7 @@ mod tests {
     impl Scratch {
         /// Writes `(relative path, text)` as the vault's notes.
         fn new(tag: &str, notes: &[(&str, &str)]) -> Self {
-            let root = std::env::temp_dir().join(format!("localnotebook-flow-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).expect("scratch dir");
+            let root = crate::scratch::folder(tag);
             for (relative, text) in notes {
                 let path = root.join(relative);
                 if let Some(parent) = path.parent() {

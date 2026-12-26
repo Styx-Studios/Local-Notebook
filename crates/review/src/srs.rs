@@ -836,6 +836,26 @@ pub fn chunk_cards(cards: &[AnkiCard], size: usize) -> Vec<Vec<AnkiCard>> {
 mod tests {
     use super::*;
 
+    /// A folder no other call gets, removed when the guard drops.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let folder = std::env::temp_dir().join(format!("localnotebook-srs-{}-{next}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).expect("temp dir");
+            Self(folder)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     const TODAY: &str = "2026-07-21";
 
     fn card(over: CardState) -> CardState {
@@ -996,9 +1016,8 @@ mod tests {
     fn the_file_round_trips_and_keeps_the_field_order() {
         let mut file = SrsFile::default();
         file.cards.insert("abcdef0123456789".into(), CardState { suspended: true, ..base() });
-        let directory = std::env::temp_dir().join(format!("localnotebook-srs-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("temp dir");
-        let path = directory.join("srs.json");
+        let scratch = Scratch::new();
+        let path = scratch.0.join("srs.json");
         save(&path, &file).expect("save");
 
         let text = std::fs::read_to_string(&path).expect("read");
@@ -1009,16 +1028,14 @@ mod tests {
         assert_eq!(dropped, 0);
         assert_eq!(unreadable, None);
         assert_eq!(again, file);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn a_file_written_by_the_phone_is_read_as_is() {
         // The Android app writes `interval` as a Double (`1.0`), the desktop as a Number (`1`), and
         // only `suspended: true` is written at all. Both shapes must land on the same schedule.
-        let directory = std::env::temp_dir().join(format!("localnotebook-srs-android-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("temp dir");
-        let path = directory.join("srs.json");
+        let scratch = Scratch::new();
+        let path = scratch.0.join("srs.json");
         std::fs::write(
             &path,
             r#"{"version":1,"cards":{"aa11bb22cc33dd44":{"file":"Patologias/Sepse.md","q":"Tríade do qSOFA?","ease":2.3,"interval":1.0,"reps":1,"due":"2026-07-22","lapses":0},"ee55ff66aa77bb88":{"file":"Protocolo.md","q":"Primeira hora?","ease":2.5,"interval":0.0,"reps":0,"due":"2026-07-21","lapses":0,"suspended":true}}}"#,
@@ -1041,35 +1058,32 @@ mod tests {
         assert_eq!(text.matches("\"suspended\": true").count(), 1, "{text}");
         let again = load(&path).file;
         assert_eq!(again, file);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn an_unreadable_file_is_an_empty_schedule() {
-        let path = std::env::temp_dir().join(format!("localnotebook-srs-bad-{}.json", std::process::id()));
+        let scratch = Scratch::new();
+        let path = scratch.0.join("srs.json");
         std::fs::write(&path, "isto não é json").expect("write");
         let Loaded { file, dropped, unreadable } = load(&path);
         assert!(file.cards.is_empty());
         assert_eq!(dropped, 0);
-        let Some(Unreadable::KeptAs(kept)) = unreadable else { panic!("the bad file was not kept aside: {unreadable:?}") };
-        let _ = std::fs::remove_file(&kept);
-        let missing = load(Path::new("nao-existe.json"));
+        assert!(matches!(unreadable, Some(Unreadable::KeptAs(_))), "the bad file was not kept aside: {unreadable:?}");
+        let missing = load(&scratch.0.join("nao-existe.json"));
         assert!(missing.file.cards.is_empty());
         assert_eq!(missing.unreadable, None, "a missing file is not a corrupt one");
     }
 
     #[test]
     fn a_corrupt_schedule_is_kept_aside_not_overwritten() {
-        let directory = std::env::temp_dir().join(format!("localnotebook-srs-corrupt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("temp dir");
-        let path = directory.join("srs.json");
+        let scratch = Scratch::new();
+        let path = scratch.0.join("srs.json");
         std::fs::write(&path, "{\"version\": 1, \"cards\": {\"a\": ").expect("write");
         let loaded = load(&path);
         assert!(loaded.file.cards.is_empty());
         assert!(matches!(loaded.unreadable, Some(Unreadable::KeptAs(_))), "{:?}", loaded.unreadable);
         assert!(!path.exists(), "the bad file is still where a save would overwrite it");
-        let kept: Vec<std::path::PathBuf> = std::fs::read_dir(&directory)
+        let kept: Vec<std::path::PathBuf> = std::fs::read_dir(&scratch.0)
             .expect("list")
             .filter_map(Result::ok)
             .map(|entry| entry.path())
@@ -1080,12 +1094,12 @@ mod tests {
         // A save after that writes a fresh file and never touches the copy.
         save(&path, &SrsFile::default()).expect("save");
         assert_eq!(std::fs::read_to_string(&kept[0]).expect("read"), "{\"version\": 1, \"cards\": {\"a\": ");
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
     fn a_card_with_an_absolute_path_is_dropped() {
-        let path = std::env::temp_dir().join(format!("localnotebook-srs-abs-{}.json", std::process::id()));
+        let scratch = Scratch::new();
+        let path = scratch.0.join("srs.json");
         std::fs::write(
             &path,
             r#"{"version":1,"cards":{"a":{"file":"C:/vault/Nota.md","q":"P","ease":2.5,"interval":0,"reps":0,"due":"2026-07-21","lapses":0}}}"#,
@@ -1094,7 +1108,6 @@ mod tests {
         let Loaded { file, dropped, .. } = load(&path);
         assert_eq!(dropped, 1);
         assert!(file.cards.is_empty());
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
