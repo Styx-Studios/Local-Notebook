@@ -227,6 +227,69 @@ fn escape_on_the_card_leaves_the_dialog_under_it() {
     assert!(app(&mut harness).window_in_front_for_test(), "Esc closed the dialog under the card");
 }
 
+/// The update card takes its keys out of the input by itself. Any other modal does not, and in the frame after it came
+/// up the note still has the focus: whoever reads the input has to look.
+#[test]
+fn no_key_goes_through_a_modal_that_only_covers() {
+    let under_a_modal = |harness: &mut Shell| {
+        // Only its layer, as `egui::Modal` sets it in each frame: a whole one cannot be drawn from here.
+        let modal: egui::plugin::ContextCallback = std::sync::Arc::new(|ui: &mut egui::Ui| {
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("a modal of the test"));
+            ui.memory_mut(|memory| memory.set_modal_layer(layer));
+        });
+        harness.ctx.on_end_pass("a modal of the test", modal);
+        harness.step();
+    };
+    let press = |harness: &mut Shell, modifiers: Modifiers, key: Key| {
+        harness.input_mut().events.push(egui::Event::ModifiersChanged(modifiers));
+        harness.input_mut().events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+        harness.step();
+    };
+    for (modifiers, key) in [(Modifiers::COMMAND, Key::B), (Modifiers::COMMAND, Key::Enter)] {
+        for covered in [false, true] {
+            let vault = vault("modal-note");
+            let mut harness = writing(&vault);
+            caret_after(&mut harness, "tarefa");
+            if covered {
+                under_a_modal(&mut harness);
+            }
+            let before = app(&mut harness).vault.buffer.clone();
+            press(&mut harness, modifiers, key);
+            assert_eq!(app(&mut harness).vault.buffer == before, covered, "{key:?} in the note, covered: {covered}");
+        }
+    }
+    // The list of commands of the editor, which takes its keys when nothing has the focus too.
+    for covered in [false, true] {
+        let vault = vault("modal-slash");
+        let mut harness = writing(&vault);
+        caret_after(&mut harness, "tarefa\n");
+        harness.event(egui::Event::Text("/".into()));
+        harness.run_steps(2);
+        if covered {
+            under_a_modal(&mut harness);
+            harness.run_steps(2);
+        }
+        let before = app(&mut harness).vault.buffer.clone();
+        assert!(before.contains("tarefa\n/"));
+        press(&mut harness, Modifiers::NONE, Key::Enter);
+        assert_eq!(app(&mut harness).vault.buffer == before, covered, "Enter in the list, covered: {covered}");
+    }
+    for front in [WindowForTest::Palette, WindowForTest::Flashcards] {
+        for covered in [false, true] {
+            let vault = vault("modal-escape");
+            let mut harness = writing(&vault);
+            app(&mut harness).open_window_for_test(front);
+            harness.run_steps(3);
+            if covered {
+                under_a_modal(&mut harness);
+            }
+            let before = app(&mut harness).behind_for_test();
+            press(&mut harness, Modifiers::NONE, Key::Escape);
+            assert_eq!(app(&mut harness).behind_for_test() == before, covered, "Esc in {front:?}, covered: {covered}");
+        }
+    }
+}
+
 /// The autosave hears of a composition from the source editor, and of its end.
 #[test]
 fn the_editor_says_when_an_ime_is_composing() {
