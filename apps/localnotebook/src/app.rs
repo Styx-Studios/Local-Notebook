@@ -163,6 +163,8 @@ pub struct LocalApp {
     egui: egui::Context,
     /// A window or a dialog took the keyboard from the page, and what had it: it goes back there when the last one closes.
     under_a_window: Option<Option<egui::Id>>,
+    /// The same for a window that asks for something, when another was already open beside the page.
+    under_a_question: Option<Option<egui::Id>>,
 }
 
 impl LocalApp {
@@ -362,6 +364,7 @@ impl LocalApp {
             session_end: closing::SessionEnd::default(),
             egui: ctx.clone(),
             under_a_window: None,
+            under_a_question: None,
         }
     }
 
@@ -1968,30 +1971,43 @@ impl LocalApp {
     /// that was open.
     fn covered(&self, ctx: &egui::Context) -> bool {
         let beside = self.settings_open || self.about_open || self.help_open;
-        let asks = self.chat.settings_open || self.dialog.is_some() || self.flashcards.open;
-        self.under_a_modal(ctx) || asks || (beside && !self.vault.editor_focused)
+        self.under_a_modal(ctx) || self.asks_for_something() || (beside && !self.vault.editor_focused)
+    }
+
+    /// Whether a window is open that wants an answer, unlike the ones that are used beside the note.
+    fn asks_for_something(&self) -> bool {
+        self.chat.settings_open || self.dialog.is_some() || self.flashcards.open
     }
 
     /// Takes the keyboard from the page when a window opens over it, or the note behind would still be typed in, and
     /// gives it back when the last one closes. Called after the page and before the windows, whose fields may ask for
-    /// it. A click on the note beside an open window is the person's choice, and stands.
+    /// it. A click on the note beside an open window is the person's choice, and stands, until a window that asks for
+    /// something comes: that one takes the keyboard whatever is open, and gives it back by itself.
     fn keep_the_keyboard_in_front(&mut self, ctx: &egui::Context) {
-        match (self.window_in_front(), self.under_a_window) {
-            (true, None) => {
-                let focused = ctx.memory(|memory| memory.focused());
-                self.under_a_window = Some(focused);
-                if let Some(id) = focused {
-                    ctx.memory_mut(|memory| memory.surrender_focus(id));
-                }
-                self.vault.editor_focused = false;
+        let in_front = self.window_in_front();
+        let mut under_a_window = self.under_a_window;
+        let mut under_a_question = self.under_a_question;
+        self.hand_the_keyboard_over(ctx, in_front, &mut under_a_window);
+        self.hand_the_keyboard_over(ctx, self.asks_for_something(), &mut under_a_question);
+        self.under_a_window = under_a_window;
+        self.under_a_question = under_a_question;
+    }
+
+    /// One layer of [`Self::keep_the_keyboard_in_front`]: `before` is what had the keyboard when it came up.
+    fn hand_the_keyboard_over(&mut self, ctx: &egui::Context, open: bool, before: &mut Option<Option<egui::Id>>) {
+        if open && before.is_none() {
+            let focused = ctx.memory(|memory| memory.focused());
+            *before = Some(focused);
+            if let Some(id) = focused {
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
-            (false, Some(before)) => {
-                self.under_a_window = None;
-                if self.held.is_none() && ctx.memory(|memory| memory.focused()).is_none() {
-                    self.refocus = before;
-                }
-            }
-            _ => {}
+            self.vault.editor_focused = false;
+        } else if !open
+            && let Some(id) = before.take().flatten()
+            && self.held.is_none()
+            && ctx.memory(|memory| memory.focused()).is_none()
+        {
+            self.refocus = Some(id);
         }
     }
 

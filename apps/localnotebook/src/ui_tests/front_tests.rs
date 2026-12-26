@@ -323,6 +323,34 @@ fn a_window_beside_the_note_leaves_the_keys_to_the_note_being_written() {
     }
 }
 
+/// What asks for something takes the keyboard from the note even when the Help is already open beside it, and gives it
+/// back when it closes.
+#[test]
+fn a_window_that_asks_takes_the_keyboard_from_the_note_beside_another() {
+    let note = |harness: &Shell| harness.query_by_role(egui::accesskit::Role::MultilineTextInput).is_some_and(|note| note.is_focused());
+    for asks in [WindowForTest::Flashcards, WindowForTest::AiConnection, WindowForTest::NewNote, WindowForTest::Rename] {
+        let vault = vault("front-asks");
+        let mut harness = writing(&vault);
+        app(&mut harness).open_window_for_test(WindowForTest::Help);
+        harness.run_steps(3);
+        harness.get_by_role(egui::accesskit::Role::MultilineTextInput).focus();
+        harness.run_steps(2);
+        assert!(note(&harness));
+
+        app(&mut harness).open_window_for_test(asks);
+        harness.run_steps(3);
+        assert!(!note(&harness), "the note behind {asks:?} has the keyboard");
+        let before = app(&mut harness).vault.buffer.clone();
+        harness.event(egui::Event::Text("x".into()));
+        harness.run_steps(2);
+        assert_eq!(app(&mut harness).vault.buffer, before, "typed behind {asks:?}");
+        harness.key_press(Key::Escape);
+        harness.run_steps(4);
+        assert!(app(&mut harness).window_in_front_for_test(), "Esc closed the Help with {asks:?}");
+        assert!(note(&harness), "the keyboard did not come back from {asks:?}");
+    }
+}
+
 /// The window without the focus (or minimized) with a composition open: its text reaches the disk.
 #[test]
 fn a_composition_is_written_when_the_person_leaves_the_window() {
