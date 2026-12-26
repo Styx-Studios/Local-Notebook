@@ -20,7 +20,8 @@ list what changed in each version.
   clicking scrolls to the section.
 - **Editor**: plain text with `Ctrl+B`/`I`/`E` (bold/italic/code), `Ctrl+Shift+E` (highlight), `Tab`/`Shift+Tab`,
   `Ctrl+Enter` (checkbox), list continues on Enter, autosave 800 ms after the last key (and every 5 s while the typing does not
-  stop, except in the middle of an IME composition) and `Ctrl+S`; atomic writes (synced temporary
+  stop; an IME composition is written when it ends, or rests for 3 s) and `Ctrl+S`; `Ctrl+Z` stays within the note on
+  screen, as it was opened or last read from the disk; atomic writes (synced temporary
   file + rename), never half a file; a save that fails (full disk, read-only folder, file held by another program)
   is reported and leaves the note on disk untouched, with the text still unsaved in the editor. The autosave runs on
   time with no further input (a task ticked in the reading view is written too). Closing the window (X, `Alt+F4`,
@@ -38,7 +39,8 @@ list what changed in each version.
   say what went elsewhere or could not be written.
 - **What is in front has the keyboard**: behind the update card, a dialog, the Settings, the About or the Help, no
   shortcut reaches the app or the note, and no key grades a card. `Esc` closes the one in front, and the note gets the
-  keyboard back.
+  keyboard back. The Settings, the About and the Help may stay open beside the note: a click in the note gives it the
+  keyboard and the shortcuts.
 - **Two windows** may be open at once: each writes to the settings only what was changed in it, and a settings file
   that cannot be understood is kept aside as `prefs.unreadable.json`.
 - **An update waits for work in progress**: text or reviews that are not on disk, a dialog or a file picker, an answer
@@ -94,7 +96,10 @@ list what changed in each version.
   render the note's Markdown; the statistics panel follows the session's deck, with retention, average ease, a
   14-day forecast and the queue of upcoming cards with their source note. The schedule lives in
   `.openobsidian/srs.json`, **the same file the Android app reads** (same fields, same order, no extra state;
-  a file that cannot be read is kept aside as `srs.json.corrupt-<date>-<time>`, never overwritten);
+  a file that is not a schedule is kept aside as `srs.json.corrupt-<date>-<time>`, never overwritten, and one that is
+  held by another program is read again before anything is written). Reviews made on the phone while the window is open
+  stay: only the cards reviewed here are written over the file, and a card reviewed on both sides keeps the later day.
+  A card hidden for a moment (a code fence still open above it, a question changed and put back) keeps its schedule;
   the card stores a stable id (hash of the question), so editing the answer does not reset the scheduling.
 - **Query blocks**: a ` ```query ` fence is not code to read, it is a question to answer — `tag:`, `path:`, `has:`
   and any frontmatter field (`tipo: patologia`), with `sort: titulo|modificado|caminho [desc]` and `limit:`.

@@ -92,13 +92,20 @@ changing anything:** the rules below are the summary, not the whole.
   again on `Ending`, by the rules of any other save. No dialog, no `CancelClose`, no wait on a thread, no panic; what
   there is to say is shown on `Cancelled`. Windows gives about 5 seconds for everything together. Settings that are
   pending get one try, which waits for no other window.
-- **The autosave** never touches the editor under someone who is typing: the write every 5 s leaves a conflict for the
-  pause, and nothing is written during an IME composition.
+- **The autosave** never touches the editor under someone who is typing: the write every 5 s leaves a conflict, the
+  index and the cards for the pause. During an IME composition nothing is written until it ends, or rests for 3 s (a
+  pause is enough when the window has no focus).
+- **Text in the editor**: what nobody typed there (another note, the note as the disk has it) goes in through
+  `VaultState::show_text`, which makes the widget forget its undo history: it lives under the widget's id, and `Ctrl+Z`
+  would put one note's text in another. An edit made for the person goes through `replace_buffer`, and is undone.
 - **Reviews** (`VaultState::unsaved_reviews`) are the person's work, unlike the rest of `srs.json`, which is rebuilt
-  from the notes: a failed write of them holds the close, the vault switch and the update, and is tried again.
+  from the notes: a failed write of them holds the close, the vault switch and the update, and is tried again. The file
+  is the phone's too: `reconcile_srs` reads it before every write and only lays the cards touched here over it. It has
+  no time of review, only the day (`due` minus `interval`): the later day wins, and on the same day this window's.
 - **Keyboard:** what is in front has it. `LocalApp::covered` (a modal, by egui's `top_modal_layer()`, the held dialog,
   the Settings, the About, the Help, the dialogs of a note, the flashcards, the AI connection) stops the window's keys
-  and the review's; `editor_keys::behind_a_modal` stops the editor's. A window that opens takes the keyboard from the
+  and the review's; `editor_keys::behind_a_modal` stops the editor's. The Settings, the About and the Help are used
+  beside the note, and cover nothing while the note has the keyboard. A window that opens takes the keyboard from the
   note, and gives it back. A new shortcut goes after the check and into `src/ui_tests/front_tests.rs`.
 - **`prefs.json`** is written by `prefs::Store`: only what changed in this window, over what the file has now, under
   `prefs.lock`. What this version does not know in the file stays there, and a file that is not JSON is copied to
