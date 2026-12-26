@@ -230,6 +230,15 @@ impl Store {
     /// understood is copied to `prefs.unreadable.json` before it is written over, and one that can't be read is left
     /// alone. After an error everything is still pending: the next save tries it again.
     pub fn save(&mut self, prefs: &Prefs) -> Result<()> {
+        self.write(prefs, LOCK_WAIT)
+    }
+
+    /// [`Self::save`] without waiting for another window, for the end of the Windows session, whose time is short.
+    pub fn save_at_once(&mut self, prefs: &Prefs) -> Result<()> {
+        self.write(prefs, Duration::ZERO)
+    }
+
+    fn write(&mut self, prefs: &Prefs, wait: Duration) -> Result<()> {
         if !self.is_pending(prefs) {
             return Ok(());
         }
@@ -244,7 +253,7 @@ impl Store {
         if let Some(dir) = file.parent() {
             fs::create_dir_all(dir)?;
         }
-        let _saving = lock(file)?;
+        let _saving = lock(file, wait)?;
         let on_disk = match read(file)? {
             OnDisk::Settings(_, settings) => Some(settings),
             OnDisk::Nothing => None,
@@ -269,14 +278,14 @@ impl Store {
 
 /// One window at a time between reading the file and writing it. The system lets go of the lock with its holder, also
 /// after a crash. `None` where the folder's file system has no locks: better to save without one.
-fn lock(file: &Path) -> Result<Option<File>> {
+fn lock(file: &Path, wait: Duration) -> Result<Option<File>> {
     let lock = File::options().create(true).write(true).truncate(false).open(file.with_extension("lock"))?;
     let started = Instant::now();
     loop {
         match lock.try_lock() {
             Ok(()) => return Ok(Some(lock)),
             Err(TryLockError::Error(_)) => return Ok(None),
-            Err(TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(10)),
+            Err(TryLockError::WouldBlock) if started.elapsed() < wait => std::thread::sleep(Duration::from_millis(10)),
             Err(TryLockError::WouldBlock) => return Err(Error::new(ErrorKind::TimedOut, BUSY)),
         }
     }

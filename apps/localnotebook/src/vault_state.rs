@@ -14,6 +14,13 @@ use localnotebook_vault as vault;
 /// Autosave waits this long after the last keystroke, so a burst of typing is one write.
 pub const AUTOSAVE_AFTER: Duration = Duration::from_millis(800);
 
+/// How long someone who types without a pause may go without a write, counted from the first change that is not on
+/// disk: the most a power cut takes.
+pub const AUTOSAVE_AT_LATEST: Duration = Duration::from_secs(5);
+
+/// How long until reviews that could not be written are tried again.
+const REVIEWS_RETRY: Duration = Duration::from_secs(5);
+
 /// What a `query` block answers: how many notes matched, the first few of them, and the lines the
 /// parser could not use.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -213,6 +220,11 @@ pub struct VaultState {
     /// `srs.json` is there but could neither be read nor moved aside: it is never written over this
     /// session (the reason is kept here).
     srs_blocked: Option<String>,
+    /// Cards were graded or parked since the schedule was last written: work of the person's, which nothing can rebuild
+    /// (the rest of the schedule comes from the notes).
+    reviewed: bool,
+    /// Why the schedule could not be written the last time, and when that was.
+    srs_failure: Option<(String, Instant)>,
     /// The cached reading view of [`Self::revision`].
     preview_cache: Option<(u64, Vec<preview::Block>)>,
     /// The cached outline of [`Self::revision`].
@@ -223,6 +235,10 @@ pub struct VaultState {
     tree_generation: u64,
     contents: BTreeMap<PathBuf, String>,
     last_edit: Option<Instant>,
+    /// The first change that is not on disk yet (or the last write that failed): the ceiling of the autosave.
+    unsaved_since: Option<Instant>,
+    /// The editor is in the middle of an IME composition: the autosave waits for it.
+    pub composing: bool,
 }
 
 impl Default for VaultState {
@@ -262,12 +278,16 @@ impl Default for VaultState {
             srs: review::SrsFile::default(),
             srs_dirty: false,
             srs_blocked: None,
+            reviewed: false,
+            srs_failure: None,
             preview_cache: None,
             outline_cache: None,
             filtered_cache: None,
             tree_generation: 0,
             contents: BTreeMap::new(),
             last_edit: None,
+            unsaved_since: None,
+            composing: false,
         }
     }
 }
@@ -322,8 +342,8 @@ impl VaultState {
     /// Opens `root` as a vault: scans the tree, reads every note and builds the index.
     ///
     /// The open note's unsaved text is written first (and the schedule, if it is waiting). When the
-    /// note cannot be written the vault is not switched: the error comes back and the text stays in
-    /// the editor, as it does when another note is clicked.
+    /// note or the reviews cannot be written the vault is not switched: the error comes back and they
+    /// stay in the window, as the text does when another note is clicked.
     pub fn open(&mut self, root: PathBuf) -> io::Result<()> {
         if self.dirty
             && let Err(error) = self.save()
@@ -333,6 +353,12 @@ impl VaultState {
         if self.srs_dirty {
             self.save_srs();
         }
+        if let Some(reason) = self.unsaved_reviews() {
+            return Err(io::Error::other(reason));
+        }
+        self.srs = review::SrsFile::default();
+        self.srs_dirty = false;
+        self.srs_failure = None;
         self.root = Some(root);
         self.active = None;
         self.buffer.clear();
@@ -483,6 +509,9 @@ impl VaultState {
 
     /// Marks the buffer as edited: dirty, a new revision for the reading view, autosave due.
     pub fn touch(&mut self) {
+        if !self.dirty || self.unsaved_since.is_none() {
+            self.unsaved_since = Some(Instant::now());
+        }
         self.dirty = true;
         self.revision = self.revision.wrapping_add(1);
         self.last_edit = Some(Instant::now());
@@ -760,15 +789,28 @@ impl VaultState {
         if !self.dirty {
             return None;
         }
-        self.last_edit.map(|at| AUTOSAVE_AFTER.saturating_sub(at.elapsed()))
+        let pause = self.last_edit.map(|at| AUTOSAVE_AFTER.saturating_sub(at.elapsed()))?;
+        let latest = self.unsaved_since.map_or(pause, |at| AUTOSAVE_AT_LATEST.saturating_sub(at.elapsed()));
+        // A composition that ends is input, and draws a frame by itself.
+        if self.composing { None } else { Some(pause.min(latest)) }
     }
 
-    /// Writes the open note when the last keystroke is old enough. Returns whether it wrote.
+    /// Writes the open note when the last keystroke is old enough, or when someone who does not stop typing has had
+    /// text off the disk for [`AUTOSAVE_AT_LATEST`]. Returns whether it wrote (or tried to).
+    ///
+    /// The write in the middle of the typing never touches the editor: when another program changed the note, what
+    /// [`Self::save`] does (the text to a conflict copy, the other program's in the editor) waits for the pause. Nothing
+    /// is written during an IME composition: the buffer holds text that the person has not chosen yet.
     pub fn autosave(&mut self) -> bool {
-        if !self.dirty {
+        if !self.dirty || self.composing {
             return false;
         }
-        let due = self.last_edit.is_some_and(|at| at.elapsed() >= AUTOSAVE_AFTER);
+        let paused = self.last_edit.is_some_and(|at| at.elapsed() >= AUTOSAVE_AFTER);
+        let mut due = paused;
+        if !paused && self.unsaved_since.is_some_and(|at| at.elapsed() >= AUTOSAVE_AT_LATEST) {
+            self.unsaved_since = Some(Instant::now());
+            due = self.active.as_deref().is_some_and(|path| matches!(self.disk_state(path), Ok(OnDisk::Unchanged)));
+        }
         if due {
             match self.save() {
                 Ok(Saved::Written) => self.message = Some(crate::i18n::tr("saved").to_string()),
@@ -778,6 +820,7 @@ impl VaultState {
                     self.message = Some(format!("{}: {error}", crate::i18n::tr("could not save the note")));
                     // The next try waits as long as after a keystroke, instead of every frame.
                     self.last_edit = Some(Instant::now());
+                    self.unsaved_since = self.last_edit;
                 }
             }
         }
@@ -1078,6 +1121,14 @@ impl VaultState {
     /// apps do on open. A card keeps its schedule while its question does not change.
     fn load_and_sync_srs(&mut self) {
         let Some(path) = self.srs_path() else { return };
+        // Reviews that are not on disk go there before the file is read again. While they cannot, this window's
+        // schedule stays: the file is older than it.
+        if self.reviewed && !self.save_srs() {
+            let mut synced = review::sync_vault(&self.srs, &self.cards_in_vault(), &review::today());
+            review::drop_orphans(&mut synced);
+            self.srs = synced;
+            return;
+        }
         let review::srs::Loaded { file, dropped, unreadable } = review::srs::load(&path);
         self.srs_blocked = None;
         match unreadable {
@@ -1113,20 +1164,68 @@ impl VaultState {
         let Some(path) = self.srs_path() else { return false };
         if let Some(reason) = &self.srs_blocked {
             // The file there could not be read: writing would erase it.
-            self.message = Some(format!("{}: {reason}", crate::i18n::tr("the review schedule could not be read and will not be saved")));
+            let reason = format!("{}: {reason}", crate::i18n::tr("the review schedule could not be read and will not be saved"));
+            self.srs_failure = Some((reason.clone(), Instant::now()));
+            self.message = Some(reason);
             return false;
         }
         match review::srs::save(&path, &self.srs) {
             Ok(()) => {
                 self.srs_dirty = false;
+                self.reviewed = false;
+                self.srs_failure = None;
                 true
             }
             Err(error) => {
                 log::warn!("srs: cannot write {}: {error}", path.display());
-                self.message = Some(format!("{}: {error}", crate::i18n::tr("could not write the review schedule")));
+                let reason = format!("{}: {error}", crate::i18n::tr("could not write the review schedule"));
+                self.srs_failure = Some((reason.clone(), Instant::now()));
+                self.message = Some(reason);
                 false
             }
         }
+    }
+
+    /// Why the person's last reviews are not on disk, while they are not: a card graded or parked, whose write failed.
+    /// The rest of the schedule is rebuilt from the notes, so its loss is not one.
+    pub fn unsaved_reviews(&self) -> Option<String> {
+        self.reviewed.then(|| self.srs_failure.as_ref().map(|(reason, _)| reason.clone()).unwrap_or_default())
+    }
+
+    /// Whether reviews wait for a write that is still tried by itself ([`Self::retry_reviews`]). Not when the file there
+    /// could not be read: nothing is written over it, however long one waits.
+    pub fn reviews_waiting(&self) -> bool {
+        self.reviewed && self.srs_blocked.is_none()
+    }
+
+    /// How long until [`Self::retry_reviews`] has something to do.
+    pub fn reviews_due_in(&self) -> Option<Duration> {
+        let (_, failed) = self.srs_failure.as_ref().filter(|_| self.reviews_waiting())?;
+        Some(REVIEWS_RETRY.saturating_sub(failed.elapsed()))
+    }
+
+    /// Tries the reviews that could not be written again, once in a while. Returns whether it did.
+    pub fn retry_reviews(&mut self) -> bool {
+        let due = self.reviews_due_in().is_some_and(|wait| wait.is_zero());
+        if due {
+            self.save_srs();
+        }
+        due
+    }
+
+    /// As if the reviews had failed long ago.
+    #[cfg(test)]
+    pub fn age_the_failed_reviews_for_test(&mut self) {
+        if let Some((_, failed)) = &mut self.srs_failure {
+            *failed = failed.checked_sub(REVIEWS_RETRY).expect("the clock is older than that");
+        }
+    }
+
+    /// Gives up the reviews that could not be written (the person chose to).
+    pub fn discard_reviews(&mut self) {
+        self.reviewed = false;
+        self.srs_dirty = false;
+        self.srs_failure = None;
     }
 
     /// The schedule's numbers, for the toolbar badge and the statistics panel.
@@ -1176,6 +1275,7 @@ impl VaultState {
         let Some(card) = self.srs.cards.get(id).cloned() else { return false };
         self.srs.cards.insert(id.to_string(), review::grade(&card, grade, &today));
         self.srs_dirty = true;
+        self.reviewed = true;
         self.save_srs()
     }
 
@@ -1184,6 +1284,7 @@ impl VaultState {
         if let Some(card) = self.srs.cards.get_mut(id) {
             card.suspended = suspended;
             self.srs_dirty = true;
+            self.reviewed = true;
             self.save_srs();
         }
     }
@@ -1794,6 +1895,93 @@ mod tests {
 
     /// The rename saves the note first; when that save had to write the text back (the note was
     /// deleted outside), the caller learns it, to tell the user.
+    /// `state` as someone who types without a pause for `long` leaves it.
+    fn typing_for(state: &mut VaultState, long: Duration) {
+        state.touch();
+        state.unsaved_since = Instant::now().checked_sub(long);
+    }
+
+    #[test]
+    fn typing_without_a_pause_is_written_every_few_seconds() {
+        let scratch = Scratch::new("autosave-ceiling", &[("Nota.md", "um")]);
+        let note = scratch.0.join("Nota.md");
+        let mut state = opened(&scratch);
+        state.open_note(&note);
+        state.buffer.push_str(" dois");
+        typing_for(&mut state, AUTOSAVE_AT_LATEST / 2);
+        assert!(!state.autosave(), "too early");
+        assert!(state.autosave_due_in().expect("text waits") <= AUTOSAVE_AFTER);
+
+        typing_for(&mut state, AUTOSAVE_AT_LATEST);
+        assert_eq!(state.autosave_due_in(), Some(Duration::ZERO));
+        assert!(state.autosave());
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "um dois");
+        assert_eq!((state.buffer.as_str(), state.dirty), ("um dois", false));
+
+        // The count starts at the next change, not at the last one written.
+        state.buffer.push_str(" três");
+        state.touch();
+        assert!(!state.autosave());
+        assert!(state.autosave_due_in().expect("text waits") > Duration::ZERO);
+    }
+
+    /// The other program's text takes the editor in a conflict: never under the fingers of someone who is typing.
+    #[test]
+    fn a_conflict_waits_for_the_pause() {
+        let scratch = Scratch::new("autosave-ceiling-conflict", &[("Nota.md", "um")]);
+        let note = scratch.0.join("Nota.md");
+        let mut state = opened(&scratch);
+        state.open_note(&note);
+        state.buffer.push_str(" meu");
+        std::fs::write(&note, "de fora").expect("another program");
+        typing_for(&mut state, AUTOSAVE_AT_LATEST * 2);
+        assert!(!state.autosave());
+        assert_eq!((state.buffer.as_str(), state.dirty), ("um meu", true));
+        assert!(state.autosave_due_in().expect("text waits") > Duration::ZERO, "tried again on every frame");
+
+        state.last_edit = Instant::now().checked_sub(AUTOSAVE_AFTER);
+        assert!(state.autosave());
+        assert_eq!(state.buffer, "de fora");
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "de fora");
+    }
+
+    #[test]
+    fn nothing_is_written_in_the_middle_of_a_composition() {
+        let scratch = Scratch::new("autosave-composing", &[("Nota.md", "um")]);
+        let note = scratch.0.join("Nota.md");
+        let mut state = opened(&scratch);
+        state.open_note(&note);
+        state.buffer.push_str("にほ");
+        typing_for(&mut state, AUTOSAVE_AT_LATEST * 2);
+        state.last_edit = Instant::now().checked_sub(AUTOSAVE_AFTER * 2);
+        state.composing = true;
+        assert!(!state.autosave());
+        assert_eq!(state.autosave_due_in(), None, "a frame for nothing, again and again");
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "um");
+        state.composing = false;
+        assert!(state.autosave());
+    }
+
+    /// The vault read again while reviews could not be written: the window's schedule stays, not the older file's.
+    #[test]
+    fn reading_the_vault_again_keeps_the_reviews_that_are_not_on_disk() {
+        let scratch = Scratch::new("reviews-reload", &[("Nota.md", "# Nota\n\n> [!card]- Pergunta?\n> Resposta.\n")]);
+        let mut state = opened(&scratch);
+        let schedule = scratch.0.join(".openobsidian/srs.json");
+        let id = state.srs.cards.keys().next().expect("a card").clone();
+        std::fs::remove_file(&schedule).expect("the schedule was there");
+        std::fs::create_dir(&schedule).expect("a folder where the schedule was");
+        assert!(!state.grade_card(&id, review::Grade::Good));
+        state.reload().expect("reload");
+        assert_eq!(state.srs.cards[&id].reps, 1, "the review is gone");
+        assert!(state.unsaved_reviews().is_some());
+
+        std::fs::remove_dir(&schedule).expect("the cause goes away");
+        state.reload().expect("reload");
+        assert_eq!(state.unsaved_reviews(), None);
+        assert!(std::fs::read_to_string(&schedule).expect("written").contains("\"reps\": 1"));
+    }
+
     #[test]
     fn renaming_reports_what_the_save_before_it_did() {
         let scratch = Scratch::new("rename-saved", &[("Nota.md", "original")]);

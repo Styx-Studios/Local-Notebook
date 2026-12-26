@@ -88,6 +88,8 @@ impl Style {
 
 /// Draws the note pane.
 pub fn show(ui: &mut egui::Ui, state: &mut VaultState, images: &mut Images) -> EditorAction {
+    // Only the source says there is one, when it is on screen.
+    state.composing = false;
     let Some(active) = state.active.clone() else {
         ui.vertical_centered(|ui| {
             ui.add_space(48.0);
@@ -241,6 +243,7 @@ fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
     // taken the editor's focus away when it gets here, so no focus at all still counts as the editor's.
     if (state.completion.is_some() || state.slash.is_some())
         && ui.memory(|memory| memory.focused().is_none_or(|focused| focused == editor_id))
+        && !crate::editor_keys::behind_a_modal(ui)
         && let Some(popup) = crate::completions::take_keys(ui)
     {
         if let Some(completion) = state.completion.clone() {
@@ -321,6 +324,7 @@ fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
             .code_editor()
             .layouter(&mut layouter)
             .show(ui);
+        state.composing = output.state.preedit().is_some();
         // The source has no label beside it (the note's title is the header, frames away): it names
         // itself, so a screen reader announces what the box is.
         let editor = output.response.response.clone().accessible_name(tl!("Note source"));

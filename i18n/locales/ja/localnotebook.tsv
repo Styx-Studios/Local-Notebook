@@ -426,3 +426,9 @@
 	another window is writing the settings	別のウィンドウが設定を書き込んでいます
 	there is no folder for settings	設定用のフォルダーがありません
 	The settings could not be saved: {error}	設定を保存できませんでした: {error}
+	The review schedule could not be saved	復習スケジュールを保存できませんでした
+	The window stayed open so your last reviews are not lost. Try again, or close without saving them.	直前の復習が失われないよう、ウィンドウは開いたままです。もう一度試すか、保存せずに閉じてください。
+	The other vault was not opened so your last reviews are not lost. Try again, or discard them and open the vault.	直前の復習が失われないよう、別の保管庫は開きませんでした。もう一度試すか、復習を破棄して保管庫を開いてください。
+	Discard the reviews and open the vault	復習を破棄して保管庫を開く
+	Your last reviews are only in this window. Try again.	直前の復習はこのウィンドウにしかありません。もう一度試してください。
+	Your text is only in this window. Try again, or copy the whole note somewhere safe.	入力した文章はこのウィンドウにしかありません。もう一度試すか、ノート全体を安全な場所にコピーしてください。

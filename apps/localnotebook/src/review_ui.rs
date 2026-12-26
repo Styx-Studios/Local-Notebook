@@ -325,6 +325,12 @@ impl Review {
         wake
     }
 
+    /// What a key of the session changes.
+    #[cfg(test)]
+    pub fn progress_for_test(&self) -> (bool, bool, usize, usize) {
+        (self.open, self.revealed, self.queue.len(), self.done)
+    }
+
     /// Draws the session.
     pub fn ui(&mut self, ui: &mut egui::Ui, state: &mut VaultState, images: &mut crate::images::Images) {
         // The header Restart button and the menu item share the same reload.

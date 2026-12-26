@@ -30,10 +30,16 @@ pub enum EditorKey {
     Save,
 }
 
+/// Whether a modal (the update card, the dialog of a close that was held) is over this `ui`. egui takes the focus from
+/// what is behind it only when that is drawn again, and a key read from the input never asks for the focus.
+pub fn behind_a_modal(ui: &egui::Ui) -> bool {
+    !ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
+}
+
 /// The command keys, run before the text widget draws. Applies the edit to `buffer` and leaves the
 /// caret where the command left it.
 pub fn pre(ui: &mut egui::Ui, buffer: &mut String, id: egui::Id) -> Option<EditorKey> {
-    if !ui.memory(|memory| memory.has_focus(id)) {
+    if !ui.memory(|memory| memory.has_focus(id)) || behind_a_modal(ui) {
         return None;
     }
 
@@ -86,7 +92,8 @@ pub fn pre(ui: &mut egui::Ui, buffer: &mut String, id: egui::Id) -> Option<Edito
 /// marker. On an item that was empty, the marker left behind is taken away (that is how a list ends).
 pub fn post(ui: &mut egui::Ui, buffer: &mut String, id: egui::Id) -> bool {
     let enter = ui.input(|input| input.key_pressed(Key::Enter) && !input.modifiers.command && !input.modifiers.shift);
-    if !enter {
+    // Without the focus the `Enter` was for something else: a search box, a dialog.
+    if !enter || !ui.memory(|memory| memory.has_focus(id)) || behind_a_modal(ui) {
         return false;
     }
     let caret = selection_of(ui, buffer, id).end;

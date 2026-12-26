@@ -184,6 +184,17 @@ impl Chat {
         self.stream = Some((self.backend)(connection, messages));
     }
 
+    /// The chat as it is while `stream` answers.
+    #[cfg(test)]
+    pub fn answer_with_for_test(&mut self, stream: ai::Stream) {
+        self.stream = Some(stream);
+    }
+
+    /// Whether the model is answering, or the list of models is being asked for.
+    pub fn is_busy(&self) -> bool {
+        self.stream.is_some() || self.models_job.is_some()
+    }
+
     /// Stops a streaming answer; the panel keeps what arrived.
     fn stop(&mut self) {
         if let Some(stream) = &self.stream {

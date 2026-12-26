@@ -21,13 +21,24 @@ use super::LocalApp;
 use crate::tl;
 use crate::vault_state::Saved;
 
-/// What waits for the note to be written.
+/// What could not be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Work {
+    /// The text of the open note.
+    Note,
+    /// The cards graded or parked since the schedule was last written.
+    Reviews,
+}
+
+/// What waits for the note (or the reviews) to be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pending {
     /// The window closing.
     Close,
     /// Another vault opening (the one the person picked).
     OpenVault(PathBuf),
+    /// Nothing: Windows was ending the session and gave it up, and the window stays.
+    Stay,
 }
 
 /// What comes after a notice is read.
@@ -49,14 +60,106 @@ pub(crate) struct Notice {
 /// Why the held dialog is on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Held {
-    /// The note could not be written (read-only, disk full, folder gone): `then` waits for it.
-    Unsaved { reason: String, then: Pending },
+    /// `work` could not be written (read-only, disk full, folder gone): `then` waits for it.
+    Unsaved { work: Work, reason: String, then: Pending },
     /// The save put the text somewhere else - a conflict copy, a note written back - and the window
     /// says so once.
     Moved { notice: Notice, after: After },
 }
 
+/// Why something the window holds is not on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unwritten {
+    pub work: Work,
+    pub reason: String,
+}
+
+impl Unwritten {
+    /// The dialog that says so, with `then` waiting for it.
+    pub fn held(self, then: Pending) -> Held {
+        Held::Unsaved { work: self.work, reason: self.reason, then }
+    }
+}
+
+/// What the end of the Windows session left to say, should the session go on after all.
+#[derive(Default)]
+pub(crate) struct SessionEnd {
+    /// The settings had their one try.
+    tried_the_settings: bool,
+    /// Where the text went, or what could not be written.
+    to_say: Option<Held>,
+}
+
 impl LocalApp {
+    /// Windows asks whether the session may end (`Query`), ends it (`Ending`), or gives it up (`Cancelled`), and may kill
+    /// the process as soon as `Ending` is handled. The open note and the reviews are written by the rules of any other
+    /// save (a note changed on disk leaves the text in a conflict copy, a deleted one is written again), then the
+    /// settings. Nothing is asked and no close is held: nobody would answer. What there is to say waits for `Cancelled`.
+    ///
+    /// Windows gives about 5 seconds for all of it. The waits here are short: a file that another program holds is tried
+    /// for less than half a second at each write, and the settings get one try for the whole of it, which waits for no
+    /// other window.
+    pub(crate) fn before_the_session_ends(&mut self, phase: eframe::SessionEndPhase) {
+        if phase == eframe::SessionEndPhase::Cancelled {
+            let ended = std::mem::take(&mut self.session_end);
+            // A dialog about the same failure is already up, and its buttons still do what they say.
+            let said = matches!((&self.held, &ended.to_say), (Some(Held::Unsaved { .. }), Some(Held::Unsaved { .. })));
+            if let Some(held) = ended.to_say
+                && !said
+            {
+                self.set_held(held);
+            }
+            self.egui.request_repaint();
+            return;
+        }
+        // "Close without saving" was the person's choice, and the close is on its way.
+        if !self.close_without_saving {
+            match self.write_pending() {
+                Ok(Some(notice)) => self.session_end.to_say = Some(Held::Moved { notice, after: After::Nothing }),
+                // It worked this time; where the text went before is still news.
+                Ok(None) => {
+                    if matches!(self.session_end.to_say, Some(Held::Unsaved { .. })) {
+                        self.session_end.to_say = None;
+                    }
+                }
+                Err(unwritten) => {
+                    log::warn!("the session is ending and something could not be saved: {}", unwritten.reason);
+                    if self.session_end.to_say.is_none() {
+                        self.session_end.to_say = Some(unwritten.held(Pending::Stay));
+                    }
+                }
+            }
+        }
+        if !std::mem::replace(&mut self.session_end.tried_the_settings, true) {
+            self.remember_at_once();
+        }
+    }
+
+    /// An agent's `file.exit`: the window closes, or the answer says what keeps it open (and the dialog tells the
+    /// person, as it does for any other close).
+    pub(crate) fn exit_for_an_agent(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        const WAITS: &str = "the window did not close: it is waiting for the person to answer a dialog";
+        if self.held.is_some() {
+            return Err(WAITS.into());
+        }
+        match self.write_pending() {
+            Ok(None) => {
+                self.run_command(ctx, "file.exit");
+                Ok(())
+            }
+            Ok(Some(notice)) => {
+                let answer = format!("{WAITS}. {}", notice.text);
+                self.hold(ctx, Held::Moved { notice, after: After::Close });
+                Err(answer)
+            }
+            Err(unwritten) => {
+                let answer = format!("{WAITS}. {}", unwritten.reason);
+                self.hold(ctx, unwritten.held(Pending::Close));
+                Err(answer)
+            }
+        }
+    }
+
     /// Puts `held` on screen, with the keyboard going to its safe button on the next draw. What
     /// would take the dialog's keys from the whole window closes: the palette (it reads `Enter` and
     /// the arrows wherever the focus is; it is not drawn while a dialog is up) and the editor's
@@ -103,7 +206,7 @@ impl LocalApp {
         match self.write_pending() {
             Ok(None) => {}
             Ok(Some(notice)) => self.hold(ctx, Held::Moved { notice, after: After::Close }),
-            Err(reason) => self.hold(ctx, Held::Unsaved { reason, then: Pending::Close }),
+            Err(unwritten) => self.hold(ctx, unwritten.held(Pending::Close)),
         }
     }
 
@@ -119,15 +222,21 @@ impl LocalApp {
 
     /// Writes what the window holds that the disk does not have yet: the open note's text (by the same
     /// rules as any save) and the review schedule. `Ok(Some(..))` says where the text went when it was
-    /// not the note itself; `Err` says why the note could not be written.
-    pub(super) fn write_pending(&mut self) -> Result<Option<Notice>, String> {
+    /// not the note itself; `Err` says what could not be written, and why. Both are always tried; with
+    /// two things to say, the note's comes first, and the reviews are still there for the next call.
+    pub(super) fn write_pending(&mut self) -> Result<Option<Notice>, Unwritten> {
         if self.vault.srs_dirty {
-            // Not true that nothing is lost here: a schedule that cannot be written leaves its reason
-            // on the status line, and a window that is closing takes that line with it - the reviews
-            // since the last write that worked are gone with nobody told. Holding the close for it is
-            // in the backlog; today it does not hold.
             self.vault.save_srs();
         }
+        let moved = self.write_the_note().map_err(|reason| Unwritten { work: Work::Note, reason })?;
+        match self.vault.unsaved_reviews() {
+            Some(reason) if moved.is_none() => Err(Unwritten { work: Work::Reviews, reason }),
+            _ => Ok(moved),
+        }
+    }
+
+    /// The note's half of [`Self::write_pending`].
+    fn write_the_note(&mut self) -> Result<Option<Notice>, String> {
         if !self.vault.dirty {
             return Ok(None);
         }
@@ -160,7 +269,7 @@ impl LocalApp {
     pub(super) fn held_dialog(&mut self, ui: &mut egui::Ui, escape: bool) {
         let Some(held) = self.held.clone() else { return };
         match held {
-            Held::Unsaved { reason, then } => self.unsaved_dialog(ui, &reason, then, escape),
+            Held::Unsaved { work, reason, then } => self.unsaved_dialog(ui, work, &reason, then, escape),
             Held::Moved { notice, after } => self.moved_dialog(ui, &notice, after, escape),
         }
     }
@@ -177,18 +286,31 @@ impl LocalApp {
         }
     }
 
-    /// The note could not be written: why, and the ways out - try again (and go on if it works), copy
-    /// the whole note to the clipboard, give the text up and go on, or cancel. "Try again" has the
+    /// The note (or the reviews) could not be written: why, and the ways out - try again (and go on if it works), copy
+    /// the whole note to the clipboard, give the work up and go on, or cancel. "Try again" has the
     /// focus; `Esc`, "Cancel" and a click outside keep the window as it is.
-    fn unsaved_dialog(&mut self, ui: &mut egui::Ui, reason: &str, then: Pending, escape: bool) {
+    fn unsaved_dialog(&mut self, ui: &mut egui::Ui, work: Work, reason: &str, then: Pending, escape: bool) {
         let (mut retry, mut copy, mut discard, mut cancel) = (false, false, false, false);
-        let title = tl!("The note could not be saved");
-        let (explanation, give_up) = match &then {
-            Pending::Close => (
+        let title = match work {
+            Work::Note => tl!("The note could not be saved"),
+            Work::Reviews => tl!("The review schedule could not be saved"),
+        };
+        let (explanation, give_up) = match (work, &then) {
+            (Work::Reviews, Pending::Close) => (
+                tl!("The window stayed open so your last reviews are not lost. Try again, or close without saving them."),
+                tl!("Close without saving"),
+            ),
+            (Work::Reviews, Pending::OpenVault(_)) => (
+                tl!("The other vault was not opened so your last reviews are not lost. Try again, or discard them and open the vault."),
+                tl!("Discard the reviews and open the vault"),
+            ),
+            (Work::Reviews, Pending::Stay) => (tl!("Your last reviews are only in this window. Try again."), ""),
+            (Work::Note, Pending::Stay) => (tl!("Your text is only in this window. Try again, or copy the whole note somewhere safe."), ""),
+            (Work::Note, Pending::Close) => (
                 tl!("The window stayed open so your text is not lost. Try again, copy the whole note somewhere safe, or close without saving."),
                 tl!("Close without saving"),
             ),
-            Pending::OpenVault(_) => (
+            (Work::Note, Pending::OpenVault(_)) => (
                 tl!(
                     "The other vault was not opened so your text is not lost. Try again, copy the whole note somewhere safe, or discard the changes and open the vault."
                 ),
@@ -207,8 +329,8 @@ impl LocalApp {
                 let again = ui.button(tl!("Try again"));
                 self.take_focus(ui, &again);
                 retry = again.clicked();
-                copy = ui.button(tl!("Copy the whole note")).clicked();
-                discard = ui.button(give_up).clicked();
+                copy = work == Work::Note && ui.button(tl!("Copy the whole note")).clicked();
+                discard = then != Pending::Stay && ui.button(give_up).clicked();
                 cancel = ui.button(tl!("Cancel")).clicked();
             });
         });
@@ -218,25 +340,45 @@ impl LocalApp {
             self.vault.message = Some(tl!("the whole note was copied to the clipboard").to_string());
         }
         if retry {
-            self.leave();
             match then {
-                Pending::Close => match self.write_pending() {
-                    Ok(Some(notice)) => self.set_held(Held::Moved { notice, after: After::Close }),
-                    Ok(None) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                    Err(reason) => self.set_held(Held::Unsaved { reason, then: Pending::Close }),
+                Pending::Close => {
+                    self.leave();
+                    match self.write_pending() {
+                        Ok(Some(notice)) => self.set_held(Held::Moved { notice, after: After::Close }),
+                        Ok(None) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(unwritten) => self.set_held(unwritten.held(Pending::Close)),
+                    }
+                }
+                // The window stays either way, so the keyboard goes back to where it was.
+                Pending::Stay => match self.write_pending() {
+                    Ok(Some(notice)) => self.set_held(Held::Moved { notice, after: After::Nothing }),
+                    Ok(None) => self.dismiss(),
+                    Err(unwritten) => self.set_held(unwritten.held(Pending::Stay)),
                 },
                 // The switch writes first and holds again, or says where the text went, by itself.
-                Pending::OpenVault(path) => self.open_vault(path),
+                Pending::OpenVault(path) => {
+                    self.leave();
+                    self.open_vault(path);
+                }
             }
         } else if discard {
             self.leave();
-            match then {
-                Pending::Close => {
+            match (then, self.vault.unsaved_reviews()) {
+                (Pending::Stay, _) => {}
+                // The person gave the text up, not the reviews: they were never told about those. The text stays until
+                // the window closes, or "Cancel" would find it gone.
+                (Pending::Close, Some(reason)) if work == Work::Note => {
+                    self.set_held(Held::Unsaved { work: Work::Reviews, reason, then: Pending::Close });
+                }
+                (Pending::Close, _) => {
                     self.close_without_saving = true;
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                Pending::OpenVault(path) => {
-                    self.vault.discard_changes();
+                (Pending::OpenVault(path), _) => {
+                    match work {
+                        Work::Note => self.vault.discard_changes(),
+                        Work::Reviews => self.vault.discard_reviews(),
+                    }
                     self.open_vault(path);
                 }
             }

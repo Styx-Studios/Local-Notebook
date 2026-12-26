@@ -152,7 +152,10 @@ impl Flashcards {
             return;
         }
         // Escape leaves the dialog in every state, the generation included (which it cancels).
-        if ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        // Not under a modal (the update card, a held close): the key is for what is in front.
+        if ui.memory(|memory| memory.top_modal_layer()).is_none()
+            && ui.ctx().input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.close();
             return;
         }

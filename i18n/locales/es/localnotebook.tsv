@@ -426,3 +426,9 @@
 	another window is writing the settings	otra ventana está guardando la configuración
 	there is no folder for settings	no hay una carpeta para la configuración
 	The settings could not be saved: {error}	No se pudo guardar la configuración: {error}
+	The review schedule could not be saved	No se pudo guardar el calendario de repaso
+	The window stayed open so your last reviews are not lost. Try again, or close without saving them.	La ventana sigue abierta para que no se pierdan tus últimos repasos. Vuelve a intentarlo o cierra sin guardarlos.
+	The other vault was not opened so your last reviews are not lost. Try again, or discard them and open the vault.	El otro cofre no se abrió para que no se pierdan tus últimos repasos. Vuelve a intentarlo, o descártalos y abre el cofre.
+	Discard the reviews and open the vault	Descartar los repasos y abrir el cofre
+	Your last reviews are only in this window. Try again.	Tus últimos repasos solo están en esta ventana. Vuelve a intentarlo.
+	Your text is only in this window. Try again, or copy the whole note somewhere safe.	Tu texto solo está en esta ventana. Vuelve a intentarlo o copia la nota entera en un lugar seguro.

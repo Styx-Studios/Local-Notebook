@@ -47,8 +47,12 @@ const ALLOWED: [(&str, &str, &str); 4] = [
 const NOT_IN_TESTS: [&str; 6] =
     ["Command::new(", "Control::start(", "establish_with_variable(", "reach_app_with_variable(", "LocalApp::new(", "temp_dir()"];
 
-/// The program a test does start: `cmd`'s `mklink`, for a junction between two folders of the test's.
-const JUNCTION: (&str, &str) = ("automation/session.rs", "std::process::Command::new(\"cmd\")");
+/// The programs a test does start: `cmd`'s `mklink`, for a junction between two folders of the test's, and the test
+/// program itself, for one of its tests.
+const STARTED: [(&str, &str); 2] = [
+    ("automation/session.rs", "std::process::Command::new(\"cmd\")"),
+    ("ui_tests/front_tests.rs", "std::process::Command::new(std::env::current_exe()"),
+];
 
 fn rs_files(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).expect("a source folder") {
@@ -93,7 +97,7 @@ fn the_code_that_reaches_the_system_is_not_in_the_test_program() {
         // The files of tests, and the tests at the end of the others.
         let whole = name.ends_with("_tests.rs");
         let tests = if whole { text.as_str() } else { text.split_once("mod tests {").map_or("", |(_, tests)| tests) };
-        for (_, line) in code(tests).filter(|(_, line)| !(name == JUNCTION.0 && line.contains(JUNCTION.1))) {
+        for (_, line) in code(tests).filter(|(_, line)| !STARTED.iter().any(|(file, start)| *file == name && line.contains(start))) {
             found.extend(NOT_IN_TESTS.iter().filter(|what| line.contains(**what)).map(|what| format!("the tests of {name}: {what}")));
         }
     }

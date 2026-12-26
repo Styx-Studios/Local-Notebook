@@ -17,6 +17,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use crate::panels::{self, PanelAction};
 use crate::vault_state::VaultState;
 
+mod front_tests;
+mod session_end_tests;
+
 /// A vault on disk, removed when the guard drops.
 struct Scratch(PathBuf);
 
@@ -2684,6 +2687,7 @@ fn every_window_fits_the_narrowest_window() {
         ("update", WindowForTest::Update, "DOWNLOAD"),
         ("close held", WindowForTest::CloseHeld, "Close without saving"),
         ("vault held", WindowForTest::VaultHeld, "Discard the changes and open the vault"),
+        ("reviews held", WindowForTest::ReviewsHeld, "Discard the reviews and open the vault"),
         ("close moved", WindowForTest::CloseMoved, "Stay open"),
         ("vault moved", WindowForTest::VaultMoved, "OK"),
     ];
@@ -3831,7 +3835,9 @@ fn the_held_dialogs_fit_the_narrowest_window_in_every_language() {
     use crate::app::WindowForTest;
     let languages: &[&str] = if crate::fonts::CRAFT_FONTS.is_empty() { &["pt-br", "es"] } else { &["pt-br", "es", "ja"] };
     for &language in languages {
-        for window in [WindowForTest::CloseHeld, WindowForTest::VaultHeld, WindowForTest::CloseMoved, WindowForTest::VaultMoved] {
+        for window in
+            [WindowForTest::CloseHeld, WindowForTest::VaultHeld, WindowForTest::ReviewsHeld, WindowForTest::CloseMoved, WindowForTest::VaultMoved]
+        {
             let (vault, _state) = demo_vault(&format!("narrow-held-{language}-{window:?}"));
             // The faces first (the shell draws its first frame in English), then the language.
             crate::i18n::set_language("en");

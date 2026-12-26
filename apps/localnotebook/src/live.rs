@@ -112,6 +112,10 @@ impl LocalApp {
                 self.vault_with(|vault, _| session::search(vault, query, regex, limit))
             }
             "vault.diagnostics" => Ok(session::diagnostics(&self.vault)),
+            "file.exit" => {
+                self.exit_for_an_agent(ctx)?;
+                Ok(json!({"command": id, "state": session::state(&self.vault)}))
+            }
             _ => {
                 // What is left needs the window: the viewport, the panels, the review session, the
                 // AI chat, the updater, exit. The palette's own dispatch, so the behaviour cannot

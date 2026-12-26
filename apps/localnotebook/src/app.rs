@@ -29,6 +29,8 @@ use crate::vault_state::{VaultState, ViewMode};
 mod closing;
 mod commands;
 
+#[cfg(test)]
+use closing::Work;
 use closing::{After, Held, Pending};
 
 /// A small dialog the page opens on top of itself.
@@ -65,6 +67,8 @@ pub(crate) enum WindowForTest {
     CloseHeld,
     /// The held vault switch ("Discard the changes and open the vault").
     VaultHeld,
+    /// The held vault switch over reviews that could not be written.
+    ReviewsHeld,
     /// The notice after a close whose text went to a conflict copy ("Close", "Stay open").
     CloseMoved,
     /// The notice after a vault switch whose text went to a conflict copy ("OK").
@@ -155,6 +159,12 @@ pub struct LocalApp {
     held_escape: bool,
     /// The person chose "Close without saving": the next close goes through without writing.
     close_without_saving: bool,
+    /// What the end of the Windows session did so far.
+    session_end: closing::SessionEnd,
+    /// The window's context: the end of the session arrives outside of a frame.
+    egui: egui::Context,
+    /// A window or a dialog took the keyboard from the page, and what had it: it goes back there when the last one closes.
+    under_a_window: Option<Option<egui::Id>>,
 }
 
 impl LocalApp {
@@ -206,6 +216,42 @@ impl LocalApp {
         self.prefs.check_updates_at_startup
     }
 
+    /// Everything a key could change behind what is in front, as text.
+    #[cfg(test)]
+    pub(crate) fn behind_for_test(&self) -> String {
+        let vault = &self.vault;
+        format!(
+            "{:?}",
+            (
+                (&vault.buffer, &vault.active, vault.dirty, vault.zoom, vault.view),
+                (vault.search.open, vault.outline_open, vault.find.open, vault.completion.is_some()),
+                (self.flashcards.open, self.palette.is_open(), self.window_in_front(), self.held.is_some()),
+                (self.review.progress_for_test(), &vault.srs),
+            )
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn window_in_front_for_test(&self) -> bool {
+        self.window_in_front()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pickers_for_test(&self) -> &Pickers {
+        &self.pickers
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chat_for_test(&mut self) -> &mut Chat {
+        &mut self.chat
+    }
+
+    /// Settings that are written, to a file of the test's.
+    #[cfg(test)]
+    pub(crate) fn use_settings_file_for_test(&mut self, file: PathBuf) {
+        self.store = Store::with(crate::prefs::Place::File(file), self.prefs.clone());
+    }
+
     /// The windows of the narrow-window test, one by one, over a vault with notes.
     #[cfg(test)]
     pub(crate) fn open_window_for_test(&mut self, window: WindowForTest) {
@@ -223,9 +269,15 @@ impl LocalApp {
             WindowForTest::Palette => self.palette.open(),
             WindowForTest::Update => self.offer_update_for_test(),
             WindowForTest::CloseHeld => {
-                self.set_held(Held::Unsaved { reason: "could not save the note: the reason".to_string(), then: Pending::Close });
+                self.set_held(Held::Unsaved { work: Work::Note, reason: "could not save the note: the reason".to_string(), then: Pending::Close });
             }
+            WindowForTest::ReviewsHeld => self.set_held(Held::Unsaved {
+                work: Work::Reviews,
+                reason: "could not write the review schedule: the reason".to_string(),
+                then: Pending::OpenVault(PathBuf::from("elsewhere")),
+            }),
             WindowForTest::VaultHeld => self.set_held(Held::Unsaved {
+                work: Work::Note,
                 reason: "could not save the note that was open: the reason".to_string(),
                 then: Pending::OpenVault(PathBuf::from("elsewhere")),
             }),
@@ -309,6 +361,9 @@ impl LocalApp {
             refocus: None,
             held_escape: false,
             close_without_saving: false,
+            session_end: closing::SessionEnd::default(),
+            egui: ctx.clone(),
+            under_a_window: None,
         }
     }
 
@@ -386,14 +441,7 @@ impl LocalApp {
     /// Writes what changed of the settings. A failure is told once, until a save works again: the choice holds in this
     /// window, and the next save tries it again.
     fn remember(&mut self) {
-        self.prefs.sort = self.vault.sort;
-        self.prefs.view = self.vault.view;
-        self.prefs.outline_open = self.vault.outline_open;
-        self.prefs.tags_open = self.vault.tags_open;
-        self.prefs.split = self.vault.split;
-        self.prefs.zoom = self.vault.zoom;
-        self.prefs.sidebar_open = self.sidebar_open;
-        self.prefs.language.clone_from(&self.language);
+        self.collect_the_settings();
         match self.store.save(&self.prefs) {
             Ok(()) => self.save_failed = false,
             Err(e) => {
@@ -402,6 +450,28 @@ impl LocalApp {
                     self.vault.message = Some(i18n::tr_fmt("The settings could not be saved: {error}", &[("error", tl!(&e.to_string()))]));
                 }
             }
+        }
+    }
+
+    /// The choices that live in the window's own state, into the settings.
+    fn collect_the_settings(&mut self) {
+        self.prefs.sort = self.vault.sort;
+        self.prefs.view = self.vault.view;
+        self.prefs.outline_open = self.vault.outline_open;
+        self.prefs.tags_open = self.vault.tags_open;
+        self.prefs.split = self.vault.split;
+        self.prefs.zoom = self.vault.zoom;
+        self.prefs.sidebar_open = self.sidebar_open;
+        self.prefs.language.clone_from(&self.language);
+    }
+
+    /// One try to write settings that are not in the file yet, without waiting for another window and without a word
+    /// on the screen: for the end of the Windows session.
+    fn remember_at_once(&mut self) {
+        self.collect_the_settings();
+        match self.store.save_at_once(&self.prefs) {
+            Ok(()) => self.save_failed = false,
+            Err(e) => log::warn!("prefs: the session is ending and the settings could not be saved: {e}"),
         }
     }
 
@@ -436,8 +506,8 @@ impl LocalApp {
 
     /// The command palette, when open: runs what the user picked.
     fn palette(&mut self, ctx: &egui::Context) {
-        // Not under the held dialog: the palette reads `Enter` wherever the focus is.
-        if !self.palette.is_open() || self.held.is_some() {
+        // Not under a dialog or the update card: the palette reads `Enter` and `Esc` wherever the focus is.
+        if !self.palette.is_open() || self.under_a_modal(ctx) {
             return;
         }
         let commands = self.commands(ctx);
@@ -1432,16 +1502,16 @@ impl LocalApp {
     }
 
     fn open_vault(&mut self, path: PathBuf) {
-        // The note being left is written first. When it cannot be, the vault is not switched and the
+        // The note being left is written first, and the reviews. When they cannot be, the vault is not switched and the
         // held dialog offers the ways out (try again, copy the note, discard and open). When the text
         // went to a conflict copy (or wrote a deleted note back), the notice after the switch names the
         // file and the vault it stayed in.
         let mut moved = None;
-        if self.vault.dirty {
+        if self.vault.dirty || self.vault.unsaved_reviews().is_some() {
             match self.write_pending() {
                 Ok(notice) => moved = notice,
-                Err(reason) => {
-                    self.set_held(Held::Unsaved { reason, then: Pending::OpenVault(path) });
+                Err(unwritten) => {
+                    self.set_held(unwritten.held(Pending::OpenVault(path)));
                     return;
                 }
             }
@@ -1524,10 +1594,10 @@ impl LocalApp {
     /// keystroke after it would otherwise wait on disk for the next mouse move. Nothing is asked
     /// while nothing is pending.
     fn schedule_autosave(&self, ctx: &egui::Context) {
-        if self.held.is_none()
-            && let Some(after) = self.vault.autosave_due_in()
-        {
-            ctx.request_repaint_after(after);
+        if self.held.is_none() {
+            for after in [self.vault.autosave_due_in(), self.vault.reviews_due_in()].into_iter().flatten() {
+                ctx.request_repaint_after(after);
+            }
         }
     }
 
@@ -1752,7 +1822,7 @@ pub(crate) fn write_html(vault: &mut VaultState, path: &std::path::Path, lang: &
     let name = active.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
     vault.refresh_preview();
     let html = localnotebook_md::html::document(&name, lang, vault.preview());
-    std::fs::write(path, html).map_err(|e| e.to_string())?;
+    localnotebook_vault::write_atomic(path, &html).map_err(|e| e.to_string())?;
 
     // The pictures keep the vault's `_attachments/` layout, so the note's own paths stay right.
     let mut copied = 0;
@@ -1862,9 +1932,104 @@ impl eframe::App for LocalApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
+
+    fn on_session_end(&mut self, ending: &eframe::SessionEnding) {
+        self.before_the_session_ends(ending.phase);
+    }
 }
 
 impl LocalApp {
+    /// Whether the update card or the held dialog is over everything.
+    fn under_a_modal(&self, ctx: &egui::Context) -> bool {
+        // egui knows the modal of the last frame. The progress of an update is a strip in the corner: not modal.
+        self.held.is_some() || ctx.memory(|memory| memory.top_modal_layer()).is_some()
+    }
+
+    /// Whether a window that is about the app, or that asks for something, is open over the page. The vault's own
+    /// windows (the diagnostics, the connections, the calendar) are used beside the note, and don't count.
+    fn window_in_front(&self) -> bool {
+        self.settings_open || self.about_open || self.help_open || self.chat.settings_open || self.dialog.is_some() || self.flashcards.open
+    }
+
+    /// Whether a card, a dialog or a window is over the page: the window's keys are not for what is behind it.
+    fn covered(&self, ctx: &egui::Context) -> bool {
+        self.under_a_modal(ctx) || self.window_in_front()
+    }
+
+    /// Takes the keyboard from the page when a window opens over it, or the note behind would still be typed in, and
+    /// gives it back when the last one closes. Called after the page and before the windows, whose fields may ask for
+    /// it. A click on the note beside an open window is the person's choice, and stands.
+    fn keep_the_keyboard_in_front(&mut self, ctx: &egui::Context) {
+        match (self.window_in_front(), self.under_a_window) {
+            (true, None) => {
+                let focused = ctx.memory(|memory| memory.focused());
+                self.under_a_window = Some(focused);
+                if let Some(id) = focused {
+                    ctx.memory_mut(|memory| memory.surrender_focus(id));
+                }
+            }
+            (false, Some(before)) => {
+                self.under_a_window = None;
+                if self.held.is_none() && ctx.memory(|memory| memory.focused()).is_none() {
+                    self.refocus = before;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `Esc` closes the window in front, as the Help says: a dialog that asks for something, then the Settings, the
+    /// About and the Help. The flashcards' and the held dialog take their own, and so does an open list.
+    fn escape_closes_the_window_in_front(&mut self, ctx: &egui::Context) -> bool {
+        if self.under_a_modal(ctx)
+            || self.palette.is_open()
+            || self.flashcards.open
+            || egui::Popup::is_any_open(ctx)
+            || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            return false;
+        }
+        if self.dialog.is_some() {
+            self.dialog = None;
+        } else if self.chat.settings_open {
+            self.chat.settings_open = false;
+        } else if self.settings_open {
+            self.settings_open = false;
+        } else if self.about_open {
+            self.about_open = false;
+        } else {
+            self.help_open = false;
+        }
+        true
+    }
+
+    /// Whether closing the app now would cut something the person or an agent started. An update waits for it to close
+    /// the app, so each of these ends by itself or is on the screen to be closed: text and reviews that are not on
+    /// disk (both are tried again by themselves), a dialog, a file dialog, an answer of the AI, a command of the
+    /// control channel. An import or an export starts and ends within a frame.
+    fn work_in_progress(&self) -> bool {
+        self.vault.dirty
+            || self.vault.reviews_waiting()
+            || self.held.is_some()
+            || self.dialog.is_some()
+            || self.flashcards.open
+            || self.chat.settings_open
+            || self.chat.is_busy()
+            || self.pickers.busy()
+            || self.control.as_ref().is_some_and(crate::automation::control::Control::is_answering)
+    }
+
+    /// The update card for this frame (`show` is [`Updater::show_if`]), and what it asks for.
+    pub(crate) fn update_step(&mut self, ctx: &egui::Context, show: impl FnOnce(&mut Updater, &egui::Context, bool) -> Action) {
+        let can_close = !self.work_in_progress();
+        match show(&mut self.updater, ctx, can_close) {
+            Action::None => {}
+            Action::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            // The update is installed: close through the normal path, and the helper restarts us.
+            Action::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
     /// What `logic` does (a method of its own so the tests can run it without an `eframe::Frame`).
     pub(crate) fn run_logic(&mut self, ctx: &egui::Context) {
         // Anything done here shows up on the *next* frame, and egui only redraws when asked to
@@ -1887,9 +2052,11 @@ impl LocalApp {
         if self.close_held_now {
             ctx.input_mut(|input| input.events.clear());
         }
-        // The held dialog is modal: `Esc` is its own, and the window's shortcuts wait.
-        let modal = self.held.is_some();
-        self.held_escape = modal && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        // The held dialog is modal: `Esc` is its own.
+        self.held_escape = self.held.is_some() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        // Behind a card or a dialog the window's keys wait, and the review's; the palette has the keyboard while it is open.
+        let covered = self.covered(ctx);
+        let keys = !covered && !self.palette.is_open();
 
         if std::mem::take(&mut self.restore_pending)
             && let Some(path) = self.prefs.last_vault.clone()
@@ -1916,7 +2083,7 @@ impl LocalApp {
             wake = true;
         }
 
-        if !modal && self.review.handle_keys(&mut self.vault, ctx) {
+        if keys && self.review.handle_keys(&mut self.vault, ctx) {
             wake = true;
         }
 
@@ -1935,7 +2102,13 @@ impl LocalApp {
                 wake = true;
             }
         }
-        if !modal {
+        if covered {
+            wake |= self.escape_closes_the_window_in_front(ctx);
+        } else if self.palette.is_open() && craft_palette::Palette::shortcut_pressed(ctx) {
+            self.palette.toggle();
+            wake = true;
+        }
+        if keys {
             let save_shortcut = ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::S));
             if save_shortcut && self.vault.dirty {
                 self.save();
@@ -2050,6 +2223,9 @@ impl LocalApp {
             self.note_own_write();
             wake = true;
         }
+        if self.held.is_none() && self.vault.retry_reviews() {
+            wake = true;
+        }
         self.chat.poll();
         // The divider and the panes are the user's; remember them once the hand lets go, not on
         // every frame of a drag (the settings file would be rewritten sixty times a second).
@@ -2082,6 +2258,7 @@ impl LocalApp {
         }
 
         self.page(ui);
+        self.keep_the_keyboard_in_front(ui.ctx());
 
         if self.about_open {
             self.about(ui);
@@ -2099,14 +2276,7 @@ impl LocalApp {
         self.palette(ui.ctx());
 
         // The update prompt and its progress, drawn last so it sits above the window's content.
-        match self.updater.show(ui.ctx()) {
-            Action::None => {}
-            Action::OpenUrl(url) => {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
-            // The update is installed: close through the normal path, and the helper restarts us.
-            Action::Close => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-        }
+        self.update_step(ui.ctx(), Updater::show_if);
         // The page and the windows above may have edited the note in this frame (the last keystroke, a
         // task ticked in the reading view, the chat's insert): a close request of this frame is looked
         // at again now, and the autosave's frame is asked for after them.

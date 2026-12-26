@@ -426,3 +426,9 @@
 	another window is writing the settings	outra janela está gravando as configurações
 	there is no folder for settings	não há uma pasta para as configurações
 	The settings could not be saved: {error}	Não foi possível salvar as configurações: {error}
+	The review schedule could not be saved	Não foi possível salvar o cronograma de revisão
+	The window stayed open so your last reviews are not lost. Try again, or close without saving them.	A janela continuou aberta para que as suas últimas revisões não se percam. Tente de novo ou feche sem salvá-las.
+	The other vault was not opened so your last reviews are not lost. Try again, or discard them and open the vault.	O outro cofre não foi aberto para que as suas últimas revisões não se percam. Tente de novo, ou descarte-as e abra o cofre.
+	Discard the reviews and open the vault	Descartar as revisões e abrir o cofre
+	Your last reviews are only in this window. Try again.	As suas últimas revisões estão só nesta janela. Tente de novo.
+	Your text is only in this window. Try again, or copy the whole note somewhere safe.	O seu texto está só nesta janela. Tente de novo ou copie a nota inteira para um lugar seguro.
