@@ -364,15 +364,15 @@ pub fn moved_cards(file: &str, content: &str, new_file: &str, new_content: &str)
     pairs.map(|(before, after)| Moved { from: before.id, to: after.id, file: new_file.to_string() }).collect()
 }
 
-/// Gives the schedule of each moved card to its new id, in the order they moved; of two, the later review stays. (A file
-/// that another program wrote without knowing of the rename has the old ones again.)
+/// Gives the schedule of each moved card to its new id, in the order they moved; of two, the later review stays.
 pub fn follow_moves<'a>(srs: &mut SrsFile, moves: impl IntoIterator<Item = &'a Moved>) {
     for moved in moves {
-        let Some(card) = srs.cards.remove(&moved.from) else { continue };
-        let stays = srs.cards.get(&moved.to).is_some_and(|there| !newer(&card, there) && (there.suspended || !card.suspended));
-        if !stays {
-            srs.cards.insert(moved.to.clone(), CardState { file: moved.file.clone(), ..card });
+        let Some(mut card) = srs.cards.remove(&moved.from) else { continue };
+        if let Some(there) = srs.cards.remove(&moved.to) {
+            let suspended = card.suspended || there.suspended;
+            card = CardState { suspended, ..if newer(&card, &there) { card } else { there } };
         }
+        srs.cards.insert(moved.to.clone(), CardState { file: moved.file.clone(), ..card });
     }
 }
 
@@ -1007,6 +1007,19 @@ mod tests {
             lapses: 0,
             suspended: false,
             other: Map::new(),
+        }
+    }
+
+    /// Of the two schedules of a moved card the later one stays, and with it the suspension of either.
+    #[test]
+    fn an_older_schedule_never_takes_the_place_of_a_moved_card() {
+        let (old, new) = (grade(&base(), Grade::Good, "2026-07-10"), grade(&base(), Grade::Easy, "2026-07-19"));
+        let moves = [Moved { from: "a".into(), to: "b".into(), file: "Nova.md".into() }];
+        for (from, there) in [(CardState { suspended: true, ..old.clone() }, new.clone()), (new.clone(), CardState { suspended: true, ..old })] {
+            let mut srs = SrsFile { cards: BTreeMap::from([("a".to_string(), from), ("b".to_string(), there)]), ..SrsFile::default() };
+            follow_moves(&mut srs, &moves);
+            assert_eq!(srs.cards.len(), 1);
+            assert_eq!((srs.cards["b"].interval, &srs.cards["b"].due, srs.cards["b"].suspended), (new.interval, &new.due, true));
         }
     }
 
