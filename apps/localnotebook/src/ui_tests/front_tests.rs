@@ -26,6 +26,8 @@ fn writing(vault: &Scratch) -> Shell {
         app(&mut harness).vault.open_note(&vault.0.join(note));
     }
     app(&mut harness).vault.go_back();
+    // On a slow machine the autosave would come due between two keys, and change what they are compared by.
+    app(&mut harness).vault.no_autosave_for_test = true;
     harness.run();
     harness.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
     harness.run();
@@ -125,8 +127,6 @@ fn no_key_reaches_what_is_behind_a_card_a_dialog_or_a_window() {
             if (answers && matches!(key, Key::Enter | Key::Space | Key::Tab)) || (front == WindowForTest::Palette && key == Key::K) {
                 continue;
             }
-            // The autosave's pause starts again: it is not what this is about.
-            app(&mut harness).vault.touch();
             let before = app(&mut harness).behind_for_test();
             if let (Modifiers::NONE, Some(text)) = (modifiers, key.symbol_or_name().chars().next().filter(char::is_ascii_digit)) {
                 harness.event(egui::Event::Text(text.to_string()));
@@ -288,6 +288,23 @@ fn no_key_goes_through_a_modal_that_only_covers() {
             assert_eq!(app(&mut harness).behind_for_test() == before, covered, "Esc in {front:?}, covered: {covered}");
         }
     }
+}
+
+/// The window without the focus (or minimized) with a composition open: its text reaches the disk.
+#[test]
+fn a_composition_is_written_when_the_person_leaves_the_window() {
+    let vault = vault("composing-away");
+    let mut harness = writing(&vault);
+    app(&mut harness).vault.no_autosave_for_test = false;
+    harness.event(egui::Event::Ime(egui::ImeEvent::Preedit { text: "´".into(), active_range_chars: None }));
+    harness.run_steps(2);
+    assert!(app(&mut harness).vault.composing && app(&mut harness).vault.dirty);
+    harness.input_mut().focused = false;
+    // Longer than the autosave's pause, and shorter than a composition is left to rest.
+    std::thread::sleep(crate::vault_state::AUTOSAVE_AFTER + std::time::Duration::from_millis(100));
+    harness.step();
+    assert!(!app(&mut harness).vault.dirty, "the text is only in the window");
+    assert!(app(&mut harness).vault.composing, "the composition was cut");
 }
 
 /// The autosave hears of a composition from the source editor, and of its end.

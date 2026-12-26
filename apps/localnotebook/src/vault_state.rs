@@ -18,6 +18,9 @@ pub const AUTOSAVE_AFTER: Duration = Duration::from_millis(800);
 /// disk: the most a power cut takes.
 pub const AUTOSAVE_AT_LATEST: Duration = Duration::from_secs(5);
 
+/// How long a composition may rest before its text is written as it is: whoever left it open is not choosing a word.
+const COMPOSITION_RESTS: Duration = Duration::from_secs(3);
+
 /// How long until reviews that could not be written are tried again.
 const REVIEWS_RETRY: Duration = Duration::from_secs(5);
 
@@ -255,8 +258,15 @@ pub struct VaultState {
     last_edit: Option<Instant>,
     /// The first change that is not on disk yet (or the last write that failed): the ceiling of the autosave.
     unsaved_since: Option<Instant>,
-    /// The editor is in the middle of an IME composition: the autosave waits for it.
+    /// When a write that must leave the editor alone was not possible: the next look waits.
+    refused: Option<Instant>,
+    /// The editor is in the middle of an IME composition: the autosave waits for it to end, or to rest.
     pub composing: bool,
+    /// The window is minimized or without the focus.
+    pub away: bool,
+    /// The tests of the keys: the clock writes nothing between two of them.
+    #[cfg(test)]
+    pub no_autosave_for_test: bool,
 }
 
 impl Default for VaultState {
@@ -308,7 +318,11 @@ impl Default for VaultState {
             contents: BTreeMap::new(),
             last_edit: None,
             unsaved_since: None,
+            refused: None,
             composing: false,
+            away: false,
+            #[cfg(test)]
+            no_autosave_for_test: false,
         }
     }
 }
@@ -551,6 +565,7 @@ impl VaultState {
     pub fn touch(&mut self) {
         if !self.dirty || self.unsaved_since.is_none() {
             self.unsaved_since = Some(Instant::now());
+            self.refused = None;
         }
         self.dirty = true;
         self.revision = self.revision.wrapping_add(1);
@@ -823,30 +838,39 @@ impl VaultState {
     /// window asks for one at this moment, so an edit with no keystroke after it (a task ticked in
     /// the reading view, the chat's insert) still reaches the disk.
     pub fn autosave_due_in(&self) -> Option<Duration> {
-        if !self.dirty {
+        self.next_autosave().map(|(wait, _)| wait)
+    }
+
+    /// How long until the autosave is due, and whether that write must leave the editor alone.
+    fn next_autosave(&self) -> Option<(Duration, bool)> {
+        #[cfg(test)]
+        if self.no_autosave_for_test {
             return None;
         }
-        let pause = self.last_edit.map(|at| AUTOSAVE_AFTER.saturating_sub(at.elapsed()))?;
-        let latest = self.unsaved_since.map_or(pause, |at| AUTOSAVE_AT_LATEST.saturating_sub(at.elapsed()));
-        // A composition that ends is input, and draws a frame by itself.
-        if self.composing { None } else { Some(pause.min(latest)) }
+        let edited = self.last_edit.filter(|_| self.dirty)?;
+        let until = |from: Instant, wait: Duration| wait.saturating_sub(from.elapsed());
+        if self.composing {
+            let rested = until(edited, if self.away { AUTOSAVE_AFTER } else { COMPOSITION_RESTS });
+            return Some((self.refused.map_or(rested, |at| rested.max(until(at, COMPOSITION_RESTS))), true));
+        }
+        let pause = until(edited, AUTOSAVE_AFTER);
+        let latest = self.unsaved_since.max(self.refused).map_or(pause, |at| until(at, AUTOSAVE_AT_LATEST));
+        Some(if latest < pause { (latest, true) } else { (pause, false) })
     }
 
     /// Writes the open note when the last keystroke is old enough, or when someone who does not stop typing has had
     /// text off the disk for [`AUTOSAVE_AT_LATEST`]. Returns whether it wrote (or tried to).
     ///
     /// The write in the middle of the typing never touches the editor: when another program changed the note, what
-    /// [`Self::save`] does (the text to a conflict copy, the other program's in the editor) waits for the pause. Nothing
-    /// is written during an IME composition: the buffer holds text that the person has not chosen yet.
+    /// [`Self::save`] does (the text to a conflict copy, the other program's in the editor) waits for the pause. During
+    /// an IME composition the buffer holds text that the person has not chosen yet: nothing is written until it ends, or
+    /// rests for a few seconds (less when the person left the window), and then in that same way.
     pub fn autosave(&mut self) -> bool {
-        if !self.dirty || self.composing {
-            return false;
-        }
-        let paused = self.last_edit.is_some_and(|at| at.elapsed() >= AUTOSAVE_AFTER);
-        let mut due = paused;
-        if !paused && self.unsaved_since.is_some_and(|at| at.elapsed() >= AUTOSAVE_AT_LATEST) {
-            self.unsaved_since = Some(Instant::now());
-            due = self.active.as_deref().is_some_and(|path| matches!(self.disk_state(path), Ok(OnDisk::Unchanged)));
+        let Some((wait, leave_the_editor)) = self.next_autosave() else { return false };
+        let mut due = wait.is_zero();
+        if due && leave_the_editor && !self.active.as_deref().is_some_and(|path| matches!(self.disk_state(path), Ok(OnDisk::Unchanged))) {
+            self.refused = Some(Instant::now());
+            due = false;
         }
         if due {
             match self.save() {
@@ -2026,7 +2050,7 @@ mod tests {
         state.last_edit = Instant::now().checked_sub(AUTOSAVE_AFTER * 2);
         state.composing = true;
         assert!(!state.autosave());
-        assert_eq!(state.autosave_due_in(), None, "a frame for nothing, again and again");
+        assert!(state.autosave_due_in().expect("text waits") > Duration::ZERO, "a frame for nothing, again and again");
         assert_eq!(std::fs::read_to_string(&note).expect("read"), "um");
         state.composing = false;
         assert!(state.autosave());
@@ -2188,6 +2212,33 @@ mod tests {
         }
         assert_eq!(state.srs.cards.len(), 2);
         assert_eq!(json_of(&scratch)["cards"][&one]["reps"], 1);
+    }
+
+    /// A composition left open (the person went for a coffee) does not keep the text off the disk for ever. The editor is
+    /// not touched, and another program's text waits.
+    #[test]
+    fn a_composition_that_rests_is_written() {
+        let scratch = Scratch::new("autosave-composition-rests", &[("Nota.md", "um")]);
+        let note = scratch.0.join("Nota.md");
+        let mut state = opened(&scratch);
+        state.open_note(&note);
+        state.buffer.push_str("にほ");
+        state.touch();
+        state.composing = true;
+        state.last_edit = Instant::now().checked_sub(Duration::from_secs(10));
+        assert_eq!(state.autosave_due_in(), Some(Duration::ZERO), "nobody draws a frame for it");
+        assert!(state.autosave());
+        assert_eq!(std::fs::read_to_string(&note).expect("read"), "umにほ");
+        assert_eq!((state.buffer.as_str(), state.dirty, state.composing), ("umにほ", false, true));
+
+        state.buffer.push('ん');
+        state.touch();
+        state.last_edit = Instant::now().checked_sub(Duration::from_secs(10));
+        std::fs::write(&note, "de fora").expect("another program");
+        assert!(!state.autosave());
+        assert_eq!((state.buffer.as_str(), state.dirty), ("umにほん", true));
+        assert_eq!(std::fs::read_dir(&scratch.0).expect("list").count(), 1, "a conflict copy in the middle of a composition");
+        assert!(state.autosave_due_in().expect("text waits") > Duration::ZERO, "tried again on every frame");
     }
 
     #[test]

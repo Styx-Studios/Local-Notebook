@@ -2219,6 +2219,7 @@ impl LocalApp {
             }
         }
         self.vault.refresh_search();
+        self.vault.away = ctx.input(|input| !input.focused || input.viewport().minimized == Some(true));
         // Not behind the held dialog: "Try again" is what writes, so the text the person sees, copies
         // and decides about stays the one in the editor (an autosave could make a conflict copy and
         // put another program's text there).
