@@ -2357,8 +2357,15 @@ mod tests {
         state.rename_active("Nova").expect("renamed");
         std::fs::write(scratch.0.join("Pasta/Nota.md"), "> [!card] Frase\n> Um ==termo== e ==outro==.\n").expect("a new note");
         state.reload().expect("reload");
-        let new: Vec<_> = state.srs.cards.values().filter(|card| card.file == "Pasta/Nota.md").map(|card| card.reps).collect();
-        assert_eq!((new, state.srs.cards.len()), (vec![0, 0], 6));
+        let new = |state: &VaultState| -> Vec<(String, i64)> {
+            let cards = state.srs.cards.iter().filter(|(_, card)| card.file == "Pasta/Nota.md");
+            cards.map(|(id, card)| (id.clone(), card.reps)).collect()
+        };
+        let fresh = new(&state);
+        assert_eq!((fresh.iter().map(|(_, reps)| *reps).collect::<Vec<_>>(), state.srs.cards.len()), (vec![0, 0], 6));
+        assert!(state.grade_card(&fresh[0].0, review::Grade::Good));
+        state.reload().expect("reload");
+        assert_eq!((new(&state), state.srs.cards.len()), (vec![(fresh[0].0.clone(), 1), fresh[1].clone()], 6), "taken for the renamed note's");
     }
 
     /// Reviews that could not be written when the note was renamed go with it.
