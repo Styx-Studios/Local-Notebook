@@ -106,13 +106,19 @@ impl Stream {
         Self { deltas, done, cancelled }
     }
 
-    /// What arrived since the last frame, and the final result once there is one.
+    /// What arrived since the last frame, and the final result once there is one. A worker that is gone without one (the
+    /// thread did not start, or it broke) ends the answer too, or whoever polls would wait for ever.
     pub fn poll(&self) -> (Vec<String>, Option<Result<String, String>>) {
         let mut pieces = Vec::new();
         while let Ok(delta) = self.deltas.try_recv() {
             pieces.push(delta);
         }
-        (pieces, self.done.try_recv().ok())
+        let done = match self.done.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("the request ended without an answer".into())),
+        };
+        (pieces, done)
     }
 
     /// Tells the worker to stop forwarding: closing the panel should not keep a long answer running.
@@ -265,6 +271,17 @@ fn card_of(value: &serde_json::Value) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker that is gone without a word ends the answer: whoever waits would wait for ever.
+    #[test]
+    fn an_answer_whose_worker_is_gone_is_an_error() {
+        let (_deltas, pieces) = channel();
+        let (done, result) = channel();
+        let stream = Stream::from_parts(pieces, result, Default::default());
+        assert_eq!(stream.poll(), (Vec::new(), None), "still answering");
+        drop(done);
+        assert!(matches!(stream.poll(), (_, Some(Err(_)))));
+    }
 
     #[test]
     fn a_clean_answer_is_read_as_cards() {
