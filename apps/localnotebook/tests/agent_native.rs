@@ -440,6 +440,24 @@ fn an_invalid_token_variable_stops_the_control_channel_before_the_window() {
     assert!(stderr.contains("control token") && stderr.contains("stays closed"), "{stderr}");
 }
 
+/// The start of the window brings the settings of the old name along, before it makes any folder of the new one. (On a
+/// port the test holds, so that no window opens. On macOS the folder is not where a variable says.)
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_start_of_the_window_moves_the_old_settings_folder() {
+    let tmp = TestTokenDir::new("old-name").expect("temp folder");
+    let config = tmp.path().join("config");
+    let (old, new) = if cfg!(windows) { ("LocalObsidian", "LocalNotebook") } else { ("localobsidian", "localnotebook") };
+    std::fs::create_dir_all(config.join(old)).expect("a folder of the old name");
+    std::fs::write(config.join(old).join("prefs.json"), r#"{"zoom": 1.25}"#).expect("its settings");
+    let held = loopback();
+    let port = held.local_addr().expect("local addr").port().to_string();
+    let output = exits_before_the_window(binary(&tmp).args(["--control", &port]), Duration::from_secs(20));
+    assert_eq!(output.status.code(), Some(1), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(std::fs::read_to_string(config.join(new).join("prefs.json")).expect("moved"), r#"{"zoom": 1.25}"#);
+    assert!(!config.join(old).exists());
+}
+
 /// On a port the test holds, the app stops at the port (`cannot listen`) before any token is set
 /// up, so an invalid variable is neither named nor printed. That the flag wins over the variable
 /// is the lib's own test (`the_flag_wins_over_the_variable`); this one does not show it.
