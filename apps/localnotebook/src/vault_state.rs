@@ -2435,12 +2435,22 @@ mod tests {
                     }
                 };
                 state.reload().expect("reload");
-                let written = json_of(&scratch);
-                let reps = |file: &str| -> Vec<serde_json::Value> {
-                    let cards = written["cards"].as_object().expect("cards").values();
-                    cards.filter(|card| card["file"] == file).map(|card| card["reps"].clone()).collect()
-                };
-                assert_eq!((reps("Sepse.md"), reps(now)), (vec![5.into()], vec![1.into()]), "{then}, on screen: {on_screen}: {written}");
+                // And once more after the phone wrote the same schedule its way: the old ids in it are nobody else's.
+                for phone in [false, true] {
+                    if phone {
+                        let mut file = json_of(&scratch);
+                        file["from the phone"] = "again".into();
+                        std::fs::write(schedule_of(&scratch), file.to_string()).expect("the phone writes");
+                        state.reload().expect("reload");
+                    }
+                    let written = json_of(&scratch);
+                    let reps = |file: &str| -> Vec<serde_json::Value> {
+                        let cards = written["cards"].as_object().expect("cards").values();
+                        cards.filter(|card| card["file"] == file).map(|card| card["reps"].clone()).collect()
+                    };
+                    let both = (reps("Sepse.md"), reps(now));
+                    assert_eq!(both, (vec![5.into()], vec![1.into()]), "{then}, on screen: {on_screen}, phone: {phone}: {written}");
+                }
             }
         }
     }
