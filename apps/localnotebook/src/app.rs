@@ -950,6 +950,8 @@ impl LocalApp {
                         let label = ui.label(tl!("Note name"));
                         let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(300.0)).labelled_by(label.id);
                         if !focused {
+                            // The field is the one of the last time: its undo history has another name.
+                            crate::editor_keys::start_over(ui.ctx(), response.id, crate::vault_state::NewText::Note);
                             response.request_focus();
                             focused = true;
                         }
@@ -1017,6 +1019,8 @@ impl LocalApp {
                         let label = ui.label(tl!("Note name"));
                         let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0)).labelled_by(label.id);
                         if !focused {
+                            // The field is the one of the last time: its undo history has another name.
+                            crate::editor_keys::start_over(ui.ctx(), response.id, crate::vault_state::NewText::Note);
                             response.request_focus();
                             focused = true;
                         }

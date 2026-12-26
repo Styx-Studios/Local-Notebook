@@ -90,6 +90,15 @@ enum OnDisk {
     Gone,
 }
 
+/// A text in the editor that the person did not type there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewText {
+    /// Another note's (or no note at all).
+    Note,
+    /// The same note, as it is on disk now.
+    Reread,
+}
+
 /// What a rename did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renamed {
@@ -158,6 +167,9 @@ pub struct VaultState {
     /// Its text, as edited. Equals the file's content while [`Self::dirty`] is false.
     pub buffer: String,
     pub dirty: bool,
+    /// The buffer was replaced ([`Self::show_text`]) since the editor was last drawn: it forgets the undo history of
+    /// the text before (and its caret, for another note), then clears this.
+    pub new_text: Option<NewText>,
     /// The open note's text as it was last read from or written to disk: what a save compares the
     /// file with, to notice that another program changed it in the meantime.
     on_disk: Option<String>,
@@ -251,6 +263,7 @@ impl Default for VaultState {
             active: None,
             buffer: String::new(),
             dirty: false,
+            new_text: None,
             on_disk: None,
             own_writes: Vec::new(),
             filter: String::new(),
@@ -361,7 +374,7 @@ impl VaultState {
         self.srs_failure = None;
         self.root = Some(root);
         self.active = None;
-        self.buffer.clear();
+        self.show_text(String::new(), NewText::Note);
         self.dirty = false;
         self.on_disk = None;
         self.filter.clear();
@@ -408,7 +421,7 @@ impl VaultState {
             && !self.files.iter().any(|file| &file.path == active)
         {
             self.active = None;
-            self.buffer.clear();
+            self.show_text(String::new(), NewText::Note);
             self.dirty = false;
             self.on_disk = None;
         }
@@ -457,7 +470,7 @@ impl VaultState {
         match vault::read_note(path) {
             Ok(text) => {
                 self.on_disk = Some(text.clone());
-                self.buffer = text;
+                self.show_text(text, NewText::Note);
                 self.dirty = false;
                 self.active = Some(path.to_path_buf());
                 self.reset_note_view();
@@ -468,6 +481,22 @@ impl VaultState {
                 false
             }
         }
+    }
+
+    /// The one way into the editor for a text that nobody typed there: another note, or this one as the disk has it. An
+    /// edit made for the person ([`Self::replace_buffer`]) is not one, and `Ctrl+Z` takes it back.
+    ///
+    /// The widget keeps its undo history under its own id, whatever the text: without a word from here, `Ctrl+Z` would
+    /// put the note shown before into this one, and the autosave would write it there.
+    fn show_text(&mut self, text: String, what: NewText) {
+        if what == NewText::Reread && self.buffer == text {
+            return;
+        }
+        self.buffer = text;
+        self.new_text = if self.new_text == Some(NewText::Note) { self.new_text } else { Some(what) };
+        self.revision = self.revision.wrapping_add(1);
+        self.preview_cache = None;
+        self.outline_cache = None;
     }
 
     /// Forgets what the editor held for the note it showed before: caret, popups, caches.
@@ -533,13 +562,10 @@ impl VaultState {
     /// as this window last read or wrote it, and nothing is written.
     pub fn discard_changes(&mut self) {
         if let Some(text) = self.on_disk.clone() {
-            self.buffer = text;
+            self.show_text(text, NewText::Reread);
         }
         self.dirty = false;
         self.last_edit = None;
-        self.revision = self.revision.wrapping_add(1);
-        self.preview_cache = None;
-        self.outline_cache = None;
     }
 
     /// Flips the `index`-th task checkbox of the open note (the reading view clicked it).
@@ -703,20 +729,17 @@ impl VaultState {
         self.record_write(&copy);
         self.dirty = false;
         self.last_edit = None;
-        self.revision = self.revision.wrapping_add(1);
-        self.preview_cache = None;
-        self.outline_cache = None;
         match String::from_utf8(outside) {
             Ok(text) => {
                 self.on_disk = Some(text.clone());
                 self.contents.insert(path.to_path_buf(), text.clone());
-                self.buffer = text;
+                self.show_text(text, NewText::Reread);
             }
             Err(_) => {
                 // The other program wrote bytes that are not text: the note cannot be shown, so it
                 // closes (it stays on disk untouched, and the user's text is in the copy).
                 self.active = None;
-                self.buffer.clear();
+                self.show_text(String::new(), NewText::Note);
                 self.on_disk = None;
             }
         }
@@ -769,10 +792,7 @@ impl VaultState {
         match vault::read_note(&path) {
             Ok(text) => {
                 self.on_disk = Some(text.clone());
-                self.buffer = text;
-                self.revision = self.revision.wrapping_add(1);
-                self.preview_cache = None;
-                self.outline_cache = None;
+                self.show_text(text, NewText::Reread);
                 if let Some(entry) = self.contents.get_mut(&path) {
                     *entry = self.buffer.clone();
                 }
@@ -908,7 +928,7 @@ impl VaultState {
                 // The note linked itself: the editor shows it as it now is on disk, so the next
                 // edit is not taken for another program's change.
                 self.on_disk = Some(rewritten.clone());
-                self.buffer = rewritten.clone();
+                self.show_text(rewritten.clone(), NewText::Reread);
                 self.reset_note_view();
             }
             self.contents.insert(note, rewritten);

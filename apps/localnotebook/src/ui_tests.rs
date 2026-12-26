@@ -19,6 +19,7 @@ use crate::vault_state::VaultState;
 
 mod front_tests;
 mod session_end_tests;
+mod undo_tests;
 
 /// A vault on disk, removed when the guard drops.
 struct Scratch(PathBuf);

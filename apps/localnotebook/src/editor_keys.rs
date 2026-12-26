@@ -21,6 +21,8 @@ use egui::widgets::text_edit::TextEditState;
 use localnotebook_editor as editor;
 use localnotebook_editor::{Selection, Wrap};
 
+use crate::vault_state::NewText;
+
 /// What a key press asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorKey {
@@ -120,6 +122,18 @@ pub fn post(ui: &mut egui::Ui, buffer: &mut String, id: egui::Id) -> bool {
 /// Runs *before* the text widget draws.
 fn pressed(ui: &egui::Ui, key: Key, command: bool, shift: bool) -> bool {
     ui.input(|input| input.key_pressed(key) && input.modifiers.command == command && input.modifiers.shift == shift && !input.modifiers.alt)
+}
+
+/// Forgets what the text widget `id` knows of the text it had: its undo history, a composition, and the caret when the
+/// text is another note's (which then opens at its start, for who is writing).
+pub fn start_over(ctx: &egui::Context, id: egui::Id, new: NewText) {
+    let range = match new {
+        NewText::Note => ctx.memory(|memory| memory.has_focus(id)).then(|| CCursorRange::one(CCursor::new(0))),
+        NewText::Reread => TextEditState::load(ctx, id).and_then(|state| state.cursor.char_range()),
+    };
+    let mut fresh = TextEditState::default();
+    fresh.cursor.set_char_range(range);
+    fresh.store(ctx, id);
 }
 
 /// Puts the caret at a byte offset (the popup and a search result both need it).

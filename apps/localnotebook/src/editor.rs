@@ -229,6 +229,10 @@ fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
     let mut changed = false;
     let editor_id = ui.make_persistent_id("note-editor");
 
+    // Another text than the one the widget knows: before any key of this frame.
+    if let Some(new) = state.new_text.take() {
+        crate::editor_keys::start_over(ui.ctx(), editor_id, new);
+    }
     // The command keys first: they are consumed before the widget draws, so a `Tab` cannot both
     // indent and insert a tab - and the completion popup's keys cannot reach the note.
     if let Some(key) = crate::editor_keys::pre(ui, &mut state.buffer, editor_id) {
