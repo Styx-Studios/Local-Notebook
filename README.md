@@ -24,7 +24,8 @@ other editor or sync tool (OneDrive, Syncthing, git) sees exactly what the app s
 outside are picked up while the app is open. Saves are atomic (a temporary file, then a rename), so a
 crash never leaves half a note.
 
-Notes save themselves a moment after you stop typing, and every five seconds while you don't stop. Closing the
+Notes save themselves a moment after you stop typing, and every five seconds while you don't stop (unless another
+program changed the note in the meantime: then the save waits until you pause). Closing the
 window, opening another vault and the end of the Windows session (sign out, shut down, restart) write what is left,
 by the same rules as any other save: when another program changed the note, its version stays and your text goes to a
 copy beside it (`<note> (conflict <date> <time>).md`), and a note deleted outside is written again. When a close
