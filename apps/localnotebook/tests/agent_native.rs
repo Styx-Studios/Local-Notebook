@@ -29,11 +29,10 @@ fn vault(tmp: &TestTokenDir) -> PathBuf {
 /// The app's own binary, run as a user whose folders are inside `tmp` and without
 /// `LOCALNOTEBOOK_CONTROL_TOKEN`: no test runs it with the user's real profile or variable.
 ///
-/// Every mode (`mcp`, `run` and `commands` too, not only the window's `--control`) first moves the
-/// folders of the app's old name (`legacy::migrate_all`: the settings, the AI connections and the
-/// keys they name, the updater's folders). So the child is a portable copy of the program in `tmp`
-/// (the updater's folders, which on Windows come from the system, then follow the program) with
-/// every settings, data and AI folder inside `tmp`: not even that start touches the user's own.
+/// The window's own path (`--control`) first moves the folders of the app's old name
+/// (`system::migrate_old_names`: the settings, the AI connections and the keys they name, the
+/// updater's folders). So the child is a portable copy of the program in `tmp`, with updates off and
+/// every settings, data, AI and updater folder inside `tmp`: not even that start touches the user's own.
 fn binary(tmp: &TestTokenDir) -> Command {
     let home = tmp.path();
     let built = PathBuf::from(env!("CARGO_BIN_EXE_localnotebook"));
@@ -232,13 +231,16 @@ fn loopback() -> TcpListener {
 /// Run `mcp` with `args` as a user whose folders are inside `tmp`, send one `command_run` of
 /// `vault.inspect`, and return its stdout and stderr.
 fn bridge(tmp: &TestTokenDir, args: &[&str]) -> (String, String) {
-    let mut cmd = binary(tmp);
+    bridge_as(binary(tmp), args)
+}
+
+/// [`bridge`] with the program of `cmd`, whose environment the test chose.
+fn bridge_as(mut cmd: Command, args: &[&str]) -> (String, String) {
     cmd.arg("mcp").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().expect("the app starts");
     let mut stdin = child.stdin.take().expect("stdin");
     // The bridge may refuse before it reads anything: a closed pipe is then not this test's error.
-    let _ =
-        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"command_run","arguments":{{"id":"vault.inspect"}}}}}}"#);
+    let _ = writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"command_run","arguments":{{"id":"vault.inspect"}}}}}}"#);
     let _ = stdin.flush();
     drop(stdin);
     let output = child.wait_with_output().expect("the bridge ends");
@@ -283,6 +285,56 @@ fn connect_takes_the_token_from_the_flag_or_a_named_file() {
     let (stdout, stderr) = bridge(&tmp, &["--connect", &app.port.to_string(), "--control-token-file", file.to_string_lossy().as_ref()]);
     assert!(stdout.contains(r#""isError":false"#), "{stdout} {stderr}");
     assert_eq!(app.seen(|s| !s.methods.is_empty()).1, ["command.execute"]);
+}
+
+/// The value of `LOCALNOTEBOOK_CONTROL_TOKEN` is the token `mcp --connect` sends when no flag gives one:
+/// `main` takes the variable out of the environment and hands its value over. No token file exists
+/// here, so nothing else could have opened the channel.
+#[test]
+fn connect_takes_the_token_from_the_variable() {
+    let tmp = TestTokenDir::new("variable").expect("temp folder");
+    let chosen = "a-token-the-user-chose-0123456789";
+    let app = StandIn::start(loopback(), Token::parse(chosen).expect("a token"));
+    let mut cmd = binary(&tmp);
+    cmd.env("LOCALNOTEBOOK_CONTROL_TOKEN", chosen);
+    let (stdout, stderr) = bridge_as(cmd, &["--connect", &app.port.to_string()]);
+    assert!(stdout.contains(r#""isError":false"#), "{stdout} {stderr}");
+    assert!(!stdout.contains(chosen) && !stderr.contains(chosen), "the token is never printed");
+    let (handshakes, methods) = app.seen(|s| !s.methods.is_empty());
+    assert_eq!(handshakes, [HandshakeOutcome::Authenticated]);
+    assert_eq!(methods, ["command.execute"]);
+}
+
+/// `--help` and `--version` print and end: exit 0, no window.
+#[test]
+fn the_help_and_the_version_print_and_end() {
+    let tmp = TestTokenDir::new("help").expect("temp folder");
+    // Whoever only prints, or runs a command without a window, moves nobody's folders.
+    let old = tmp.path().join("config").join(if cfg!(any(windows, target_os = "macos")) { "LocalObsidian" } else { "localobsidian" });
+    std::fs::create_dir_all(&old).expect("a folder of the old name");
+    assert!(binary(&tmp).arg("commands").output().expect("the app runs").status.success());
+    for (flag, said) in [("--help", "USAGE:"), ("--version", concat!("localnotebook ", env!("CARGO_PKG_VERSION")))] {
+        let output = exits_before_the_window(binary(&tmp).arg(flag), Duration::from_secs(20));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{flag}");
+        assert!(stdout.contains(said), "{flag}: {stdout}");
+        assert!(old.is_dir(), "{flag} moved the old folder");
+    }
+}
+
+/// An option a command does not know is refused by its name alone, with exit code 2: what comes after its `=` may be a
+/// token, given to a command that takes none or behind a mistyped flag.
+#[test]
+fn an_unknown_option_is_named_without_its_value() {
+    let tmp = TestTokenDir::new("unknown-option").expect("temp folder");
+    let value = "a-token-the-test-chose-0123456789";
+    for (command, option) in [("run", "--control-token"), ("commands", "--control-token"), ("mcp", "--control-tokn")] {
+        let output = exits_before_the_window(binary(&tmp).args([command, &format!("{option}={value}")]), Duration::from_secs(20));
+        let (stdout, stderr) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert_eq!(output.status.code(), Some(2), "{command}: {stdout} {stderr}");
+        assert!(stdout.contains(option) || stderr.contains(option), "{command}: {stdout} {stderr}");
+        assert!(!stdout.contains(value) && !stderr.contains(value), "{command}: {stdout} {stderr}");
+    }
 }
 
 /// A wrong token is refused by the app and nothing the bridge would send runs; the bridge says
@@ -366,14 +418,21 @@ fn free_port() -> u16 {
     loopback().local_addr().expect("local addr").port()
 }
 
-/// An invalid `LOCALNOTEBOOK_CONTROL_TOKEN` with `--control` stops the app before the window: exit
-/// 1, the variable named, its value never repeated.
+/// An invalid `LOCALNOTEBOOK_CONTROL_TOKEN` with `--control` stops the app before the window: exit 1,
+/// the variable named, its value never repeated.
 #[test]
 fn an_invalid_token_variable_stops_the_control_channel_before_the_window() {
     let tmp = TestTokenDir::new("bad-variable").expect("temp folder");
     let bad = "short-value";
-    let port = free_port().to_string();
-    let output = exits_before_the_window(binary(&tmp).env("LOCALNOTEBOOK_CONTROL_TOKEN", bad).args(["--control", &port]), Duration::from_secs(20));
+    // Another program may take a port between the moment it is known free and the app's start; the app
+    // then stops at the port, and the test tries another one.
+    let output = (0..5)
+        .map(|_| {
+            let port = free_port().to_string();
+            exits_before_the_window(binary(&tmp).env("LOCALNOTEBOOK_CONTROL_TOKEN", bad).args(["--control", &port]), Duration::from_secs(20))
+        })
+        .find(|output| !String::from_utf8_lossy(&output.stderr).contains("cannot listen on"))
+        .expect("a port that stays free");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("LOCALNOTEBOOK_CONTROL_TOKEN") && !stderr.contains(bad), "{stderr}");

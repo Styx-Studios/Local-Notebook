@@ -118,14 +118,17 @@ fn only_the_real_start_turns_on_the_settings_the_connection_and_the_capture() {
     let app = source("app.rs");
     let body = |from: &str| app.split_once(from).unwrap_or_else(|| panic!("no `{from}`")).1.split_once("\n    }\n").expect("its end").0.to_owned();
     let new = body("    pub fn new(cc: ");
-    for on in ["app.persist = true;", "app.chat.load();", "app.set_up_the_capture("] {
+    for on in ["app.chat.load();", "app.set_up_the_capture("] {
         assert!(new.contains(on), "the real start lost `{on}`");
         assert_eq!(app.matches(on).count(), 1, "`{on}` outside the real start");
     }
     for shared in [body("    fn build(ctx: "), body("    pub(crate) fn for_test(ctx: ")] {
         assert!(!shared.contains("env_var"), "the app of the tests reads the environment");
     }
-    assert!(body("    fn build(ctx: ").contains("persist: false,"));
+    // The person's settings file is the one `main` hands over: the app never looks for it.
+    assert!(body("    pub(crate) fn for_test(ctx: ").contains("Place::Off"));
+    assert!(!app.contains("of_this_run"), "the window looks for the settings file by itself");
+    assert!(source("main.rs").contains("Store::open(Place::of_this_run())"));
 }
 
 /// The tests that run the program itself do it in one place, away from every folder of the person's.
@@ -139,15 +142,9 @@ fn the_program_runs_isolated_in_the_tests() {
         let text = std::fs::read_to_string(&path).expect("a test file");
         let started = code(&text).filter(|(_, line)| line.contains("Command::new(")).count();
         assert!(started <= 1, "{}: the program is started in more than one place", path.display());
-        for variable in [
-            "APPDATA",
-            "LOCALAPPDATA",
-            "XDG_CONFIG_HOME",
-            "XDG_CACHE_HOME",
-            "XDG_DATA_HOME",
-            "LOCAL_AI_TEST_DIR",
-            "CRAFT_UPDATE_TEST_DIR",
-        ] {
+        for variable in
+            ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "LOCAL_AI_TEST_DIR", "CRAFT_UPDATE_TEST_DIR"]
+        {
             assert!(started == 0 || text.contains(&format!("\"{variable}\"")), "{}: {variable} is the person's", path.display());
         }
     }

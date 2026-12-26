@@ -18,7 +18,7 @@ use crate::i18n;
 use crate::images::Images;
 use crate::panels::{self, PanelAction};
 use crate::pickers::{Pick, Pickers};
-use crate::prefs::Prefs;
+use crate::prefs::{Prefs, Store};
 use crate::review_ui::{Deck, Review};
 use crate::sidebar::{self, SidebarAction};
 use crate::suite_entry::APP;
@@ -91,8 +91,10 @@ pub struct LocalApp {
     settings_open: bool,
     /// The command palette (Ctrl+K, or the search icon of the top bar).
     palette: craft_palette::Palette,
-    /// Whether the settings are written to disk (off in the headless tests: they must not touch the user's file).
-    persist: bool,
+    /// The settings file, and what it had of them the last time this window read or wrote it.
+    store: Store,
+    /// The settings could not be saved: said once, until a save works again.
+    save_failed: bool,
     /// Whether the shortcuts window is on screen.
     help_open: bool,
     /// The `language` setting: [`i18n::AUTO`] or a code from [`i18n::LANGUAGES`].
@@ -162,15 +164,13 @@ impl LocalApp {
         self.roots = roots;
     }
 
-    pub fn new(cc: &eframe::CreationContext<'_>, frame: craft_window::Frame) -> Self {
+    /// `store` is the settings file `main` read; the interface is in its language already.
+    pub fn new(cc: &eframe::CreationContext<'_>, frame: craft_window::Frame, store: Store) -> Self {
         crate::fonts::install(&cc.egui_ctx);
         install_styles(&cc.egui_ctx);
         // Linux: the desktop's light/dark choice, which winit does not report.
         craft_desktop_theme::follow(&cc.egui_ctx);
-        let prefs = Prefs::load();
-        i18n::set_language(&prefs.language);
-        let mut app = Self::build(&cc.egui_ctx, frame, prefs);
-        app.persist = true;
+        let mut app = Self::build(&cc.egui_ctx, frame, store);
         app.chat.load();
         app.set_up_the_capture(&cc.egui_ctx);
         app
@@ -179,7 +179,7 @@ impl LocalApp {
     /// The app the headless tests drive: no window, and nothing written to the user's settings file.
     #[cfg(test)]
     pub(crate) fn for_test(ctx: &egui::Context, prefs: Prefs) -> Self {
-        Self::build(ctx, craft_window::Frame::Desktop, prefs)
+        Self::build(ctx, craft_window::Frame::Desktop, Store::with(crate::prefs::Place::Off, prefs))
     }
 
     /// Opens a vault the way the app does at start (the QA shots need a window with notes in it).
@@ -253,7 +253,8 @@ impl LocalApp {
     }
 
     /// The app over `prefs`, on a context whose fonts and styles are installed (the tests build it without a window).
-    fn build(ctx: &egui::Context, frame: craft_window::Frame, prefs: Prefs) -> Self {
+    fn build(ctx: &egui::Context, frame: craft_window::Frame, store: Store) -> Self {
+        let prefs = store.saved().clone();
         // The SVG loader for the suite's icons (theme, settings, search).
         egui_extras::install_image_loaders(ctx);
         // The theme the settings ask for: the system's (the default) or the one the user pinned.
@@ -274,8 +275,8 @@ impl LocalApp {
             about_open: false,
             settings_open: false,
             palette: craft_palette::Palette::default(),
-            // Turned on by `new` alone.
-            persist: false,
+            store,
+            save_failed: false,
             help_open: false,
             language: prefs.language.clone(),
             restore_pending: prefs.last_vault.is_some(),
@@ -382,18 +383,25 @@ impl LocalApp {
         });
     }
 
-    fn remember(&self) {
-        let mut prefs = self.prefs.clone();
-        prefs.sort = self.vault.sort;
-        prefs.view = self.vault.view;
-        prefs.outline_open = self.vault.outline_open;
-        prefs.tags_open = self.vault.tags_open;
-        prefs.split = self.vault.split;
-        prefs.zoom = self.vault.zoom;
-        prefs.sidebar_open = self.sidebar_open;
-        prefs.language = self.language.clone();
-        if self.persist {
-            prefs.save();
+    /// Writes what changed of the settings. A failure is told once, until a save works again: the choice holds in this
+    /// window, and the next save tries it again.
+    fn remember(&mut self) {
+        self.prefs.sort = self.vault.sort;
+        self.prefs.view = self.vault.view;
+        self.prefs.outline_open = self.vault.outline_open;
+        self.prefs.tags_open = self.vault.tags_open;
+        self.prefs.split = self.vault.split;
+        self.prefs.zoom = self.vault.zoom;
+        self.prefs.sidebar_open = self.sidebar_open;
+        self.prefs.language.clone_from(&self.language);
+        match self.store.save(&self.prefs) {
+            Ok(()) => self.save_failed = false,
+            Err(e) => {
+                log::warn!("prefs: the settings could not be saved: {e}");
+                if !std::mem::replace(&mut self.save_failed, true) {
+                    self.vault.message = Some(i18n::tr_fmt("The settings could not be saved: {error}", &[("error", tl!(&e.to_string()))]));
+                }
+            }
         }
     }
 

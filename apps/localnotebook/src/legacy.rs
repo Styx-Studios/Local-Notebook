@@ -273,7 +273,7 @@ mod tests {
             assert_eq!(migrate_from_old_name(&root.join(new)), Outcome::Moved, "{old} -> {new}");
             assert!(root.join(new).join("prefs.json").is_file(), "{new}");
             assert!(!root.join(old).exists(), "{old}");
-            }
+        }
     }
 
     #[test]
@@ -441,15 +441,16 @@ mod tests {
         std::fs::write(old.join("prefs.json"), r#"{"language":"es"}"#).expect("the old settings");
         assert_eq!((settings_dir(), waits_to_move(&new)), (Some(old.clone()), true));
 
-        let mut prefs = crate::prefs::Prefs::load();
-        assert_eq!(prefs.language, "es");
-        prefs.zoom = 1.2;
-        prefs.save();
+        let open = || crate::prefs::Store::open(crate::prefs::Place::of_this_run());
+        let mut store = open();
+        assert_eq!(store.saved().language, "es");
+        let prefs = crate::prefs::Prefs { zoom: 1.2, ..store.saved().clone() };
+        store.save(&prefs).expect("saved");
         assert!(!new.exists(), "the new folder was made while the old one waits");
 
         assert_eq!(migrate_from_old_name(&new), Outcome::Moved);
         assert_eq!((settings_dir(), waits_to_move(&new)), (Some(new.clone()), false));
-        assert_eq!(crate::prefs::Prefs::load(), prefs);
+        assert_eq!(open().saved(), &prefs);
         // An old folder that came back (another version of the app) is not the one in use.
         std::fs::create_dir_all(&old).expect("the old folder");
         assert_eq!((settings_dir(), waits_to_move(&new)), (Some(new), false));
