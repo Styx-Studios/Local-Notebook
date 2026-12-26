@@ -315,7 +315,7 @@ fn reviewed_on(card: &CardState) -> Option<NaiveDate> {
 
 /// Whether `one` has a later review than `other`. The file tells the day and no more; on the same day, the one with more
 /// lapses, then more repetitions: every grade adds to one or the other, so of two states of a card it is the later.
-fn newer(one: &CardState, other: &CardState) -> bool {
+pub fn newer(one: &CardState, other: &CardState) -> bool {
     let key = |card: &CardState| (reviewed_on(card), card.lapses, card.reps);
     key(one) > key(other)
 }

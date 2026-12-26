@@ -1360,7 +1360,9 @@ impl VaultState {
     /// ones that returned.
     fn follow_the_cards(&mut self, before: &review::SrsFile, after: &mut review::SrsFile) {
         for (id, card) in &before.cards {
-            if !after.cards.contains_key(id) && (card.reps > 0 || card.lapses > 0 || card.suspended) {
+            // An old schedule of the phone may bring back, for a moment, a card that left with a later review.
+            let later = self.left.get(id).is_none_or(|known| !review::newer(known, card));
+            if later && !after.cards.contains_key(id) && (card.reps > 0 || card.lapses > 0 || card.suspended) {
                 self.left.insert(id.clone(), card.clone());
             }
         }
@@ -2439,6 +2441,29 @@ mod tests {
                 assert_eq!((reps("Sepse.md"), reps(now)), (vec![5.into()], vec![1.into()]), "{then}, on screen: {on_screen}: {written}");
             }
         }
+    }
+
+    /// A card that left its note and comes back older in the phone's schedule does not take the place of what is kept.
+    #[test]
+    fn what_is_kept_of_a_card_that_left_is_its_later_review() {
+        let scratch = Scratch::new("srs-left-old", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        let (one, two) = (card(&state, "Um?"), card(&state, "Dois?"));
+        state.open_note(&scratch.0.join("Nota.md"));
+        the_phone_reviews(&scratch, &one, -10);
+        let old = std::fs::read(schedule_of(&scratch)).expect("the schedule the phone knows");
+        state.reload().expect("reload");
+        assert!(state.grade_card(&one, review::Grade::Good));
+        let write = |state: &mut VaultState, text: String| {
+            state.buffer = text;
+            state.touch();
+            state.save().expect("save");
+        };
+        write(&mut state, TWO_CARDS.replace("Um?", "Um"));
+        std::fs::write(schedule_of(&scratch), old).expect("the phone writes");
+        assert!(state.grade_card(&two, review::Grade::Good));
+        write(&mut state, TWO_CARDS.to_string());
+        assert_eq!(state.srs.cards[&one].reps, 6);
     }
 
     /// Neither app can bring a card back from its suspension: one that is suspended on either side stays so, whatever the
