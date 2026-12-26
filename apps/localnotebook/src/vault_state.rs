@@ -2441,6 +2441,23 @@ mod tests {
         }
     }
 
+    /// Neither app can bring a card back from its suspension: one that is suspended on either side stays so, whatever the
+    /// other one, which may not have read it, writes.
+    #[test]
+    fn a_suspension_is_not_undone_by_the_phone() {
+        let scratch = Scratch::new("srs-suspended", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        let (one, two) = (card(&state, "Um?"), card(&state, "Dois?"));
+        let old = std::fs::read(schedule_of(&scratch)).expect("the schedule the phone knows");
+        state.suspend_card(&one, true);
+        std::fs::write(schedule_of(&scratch), old).expect("the phone writes");
+        // Reviewed there, too, in the round that was open.
+        the_phone_reviews(&scratch, &one, 0);
+        assert!(state.grade_card(&two, review::Grade::Good));
+        let written = json_of(&scratch);
+        assert_eq!((&written["cards"][&one]["reps"], &written["cards"][&one]["suspended"]), (&5.into(), &true.into()), "{written}");
+    }
+
     /// A dot in a name is not an extension: the note stays in the tree, and the links follow.
     #[test]
     fn a_rename_to_a_name_with_a_dot_keeps_the_note() {

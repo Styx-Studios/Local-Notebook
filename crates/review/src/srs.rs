@@ -324,8 +324,8 @@ fn newer(one: &CardState, other: &CardState) -> bool {
 ///
 /// The phone writes its whole map from memory, so its file may be older than what this window already wrote: every card
 /// keeps its later review ([`newer`]), and one that is reviewed here and not in the file goes back in. For the cards in
-/// `touched`, graded here since the last write, a tie in the day is enough. A suspension has no date: the file's stands,
-/// unless it was made here since the last write, or its copy of the card is an old one.
+/// `touched`, graded here since the last write, a tie in the day is enough. A suspension has no date, and neither app has a
+/// way to end one: a card suspended on either side stays so, unless this window changed that since the last write.
 pub fn merge(mut theirs: SrsFile, ours: &SrsFile, touched: &BTreeMap<String, Touched>) -> SrsFile {
     for (id, mine) in &ours.cards {
         let touched = touched.get(id).copied().unwrap_or_default();
@@ -335,14 +335,11 @@ pub fn merge(mut theirs: SrsFile, ours: &SrsFile, touched: &BTreeMap<String, Tou
             }
             continue;
         };
-        let newer = newer(mine, card);
-        if newer || (touched.graded && reviewed_on(mine) == reviewed_on(card)) {
+        if newer(mine, card) || (touched.graded && reviewed_on(mine) == reviewed_on(card)) {
             (card.ease, card.interval, card.reps, card.lapses) = (mine.ease, mine.interval, mine.reps, mine.lapses);
             card.due.clone_from(&mine.due);
         }
-        if touched.parked || (newer && !touched.graded) {
-            card.suspended = mine.suspended;
-        }
+        card.suspended = mine.suspended || (card.suspended && !touched.parked);
     }
     theirs
 }
@@ -1043,9 +1040,12 @@ mod tests {
         assert_eq!(merged(CardState { suspended: true, ..base() }, good.clone()), CardState { suspended: true, ..good.clone() });
         // What this window wrote before and the file has old again: the whole card is the later copy's.
         let nothing = BTreeMap::new();
-        let ours = CardState { suspended: true, ..good.clone() };
-        assert_eq!(merge(one(base()), &one(ours.clone()), &nothing).cards["a"], ours);
-        assert_eq!(merge(one(good.clone()), &one(CardState { suspended: true, ..base() }), &nothing).cards["a"], good);
+        assert_eq!(merge(one(base()), &one(good.clone()), &nothing).cards["a"], good);
+        // Suspended on either side, whichever has the later review.
+        let parked = CardState { suspended: true, ..good.clone() };
+        for (theirs, ours) in [(base(), parked.clone()), (parked.clone(), base()), (good.clone(), CardState { suspended: true, ..base() })] {
+            assert_eq!(merge(one(theirs), &one(ours), &nothing).cards["a"], parked);
+        }
         // On the same day: lapses first, then repetitions, whichever side has them.
         let lapsed = grade(&good, Grade::Again, "2026-07-19");
         let after = grade(&lapsed, Grade::Good, "2026-07-19");
