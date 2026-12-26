@@ -997,8 +997,14 @@ impl VaultState {
             .iter()
             .map(|file| (if file.path == path { renamed.to_path_buf() } else { file.path.clone() }, file.relative_path.clone()))
             .collect();
-        // It goes first: its cards have other ids from here on, whatever becomes of the links.
         notes.sort_by_key(|(note, _)| note != renamed);
+        let in_its_folder = |relative: &str| format!("{}{new_name}.md", relative.rfind('/').map_or("", |slash| &relative[..=slash]));
+        // Its cards have other ids from here on, whatever becomes of the links and of the file: by the text the window has,
+        // which is the one its schedule is about.
+        if let (Some((_, relative)), Some(text)) = (notes.first().filter(|(note, _)| note == renamed), self.contents.get(path)) {
+            let pairs = review::moved_cards(relative, text, &in_its_folder(relative), text);
+            self.move_the_cards(pairs);
+        }
         for (note, mut relative) in notes {
             let text = match vault::read_note(&note) {
                 Ok(text) => text,
@@ -1011,11 +1017,7 @@ impl VaultState {
                 }
             };
             if note == renamed {
-                let folder = relative.rfind('/').map_or("", |slash| &relative[..=slash]);
-                let new = format!("{folder}{new_name}.md");
-                let pairs = review::moved_cards(&relative, &text, &new, &text);
-                self.move_the_cards(pairs);
-                relative = new;
+                relative = in_its_folder(&relative);
             }
             let (rewritten, count) = localnotebook_md::rewrite::rewrite(&text, old_name, &new_name);
             if count == 0 {
@@ -2441,6 +2443,24 @@ mod tests {
                 assert_eq!((reps("Sepse.md"), reps(now)), (vec![5.into()], vec![1.into()]), "{then}, on screen: {on_screen}: {written}");
             }
         }
+    }
+
+    /// The cards go with the note by the text the window has: one that cannot be read right after the rename does not
+    /// lose them.
+    #[test]
+    fn a_note_that_cannot_be_read_after_its_rename_keeps_the_schedule() {
+        let scratch = Scratch::new("srs-rename-unread", &[("Nota.md", TWO_CARDS)]);
+        let mut state = opened(&scratch);
+        state.open_note(&scratch.0.join("Nota.md"));
+        let one = card(&state, "Um?");
+        assert!(state.grade_card(&one, review::Grade::Good));
+        std::fs::write(scratch.0.join("Nota.md"), [0xff, 0xfe, 0x00]).expect("bytes that are not text");
+        assert_eq!(state.rename_active("Nova").expect("renamed").skipped, 1);
+        std::fs::write(scratch.0.join("Nova.md"), TWO_CARDS).expect("text again");
+        state.reload().expect("reload");
+        let mut cards: Vec<_> = state.srs.cards.values().map(|card| (card.q.as_str(), card.file.as_str(), card.reps)).collect();
+        cards.sort_unstable();
+        assert_eq!(cards, [("Dois?", "Nova.md", 0), ("Um?", "Nova.md", 1)]);
     }
 
     /// A card that left its note and comes back older in the phone's schedule does not take the place of what is kept.
