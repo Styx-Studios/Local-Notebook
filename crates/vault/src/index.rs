@@ -84,11 +84,12 @@ pub fn build(files: &[NoteFile], contents: &BTreeMap<PathBuf, String>) -> Index 
     // The resolved edges, in a second pass because an alias can be declared in a note that was
     // read later: every note's outgoing links, and the reverse in the same walk, so the connection
     // map never re-reads a note's text to find out what is next to it.
+    let resolver = crate::Resolver::new(files);
     for file in files {
         let Some(text) = contents.get(&file.path) else { continue };
         for target in links::extract(text) {
             let name = links::parse_target(&target).note;
-            let Some(other) = crate::resolve_note(files, name, Some(&file.path), Some(&index.aliases)) else { continue };
+            let Some(other) = resolver.resolve(name, Some(&file.path), Some(&index.aliases)) else { continue };
             if other.path == file.path {
                 continue;
             }

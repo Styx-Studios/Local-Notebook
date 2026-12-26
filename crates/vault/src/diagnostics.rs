@@ -51,13 +51,14 @@ impl Diagnostics {
 /// Diagnoses `files` from their index.
 pub fn diagnose(files: &[NoteFile], index: &Index) -> Diagnostics {
     let mut broken: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let resolver = crate::Resolver::new(files);
     for (target, sources) in &index.backlinks {
         let name = links::parse_target(target).note;
         if name.trim().is_empty() {
             continue;
         }
         // A link to a section of a note that does not exist is the same broken link.
-        if crate::resolve_note(files, name, None, Some(&index.aliases)).is_none() {
+        if resolver.resolve(name, None, Some(&index.aliases)).is_none() {
             broken.entry(name.to_string()).or_default().extend(sources.iter().cloned());
         }
     }

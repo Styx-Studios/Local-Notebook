@@ -21,7 +21,7 @@ pub use diagnostics::{Diagnostics, diagnose};
 pub use filter::{Filterable, matches_filter};
 pub use fs::{create_note, read_note, rename_note, write_atomic, write_new};
 pub use index::Index;
-pub use resolve::resolve_note;
+pub use resolve::{Resolver, resolve_note};
 pub use tree::{Kind, Node, NoteFile, Sort, flatten, is_note_name, scan, sorted};
 
 /// Where a note sits in the vault, for the app's title bar and tooltips.
