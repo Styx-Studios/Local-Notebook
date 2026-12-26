@@ -228,7 +228,9 @@ fn markdown_layouter(ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32
 fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
     let mut action = EditorAction::None;
     let mut changed = false;
-    let editor_id = ui.make_persistent_id("note-editor");
+    // The same in every view: an id of the panel around it would give the note one undo history (and one caret) for the
+    // source alone and another for the source beside the reading, and only the one on screen is started over.
+    let editor_id = egui::Id::unique("note-editor");
 
     // Another text than the one the widget knows: before any key of this frame.
     if let Some(new) = state.new_text.take() {

@@ -103,6 +103,69 @@ fn undo_never_brings_back_what_the_editor_showed_before() {
     }
 }
 
+/// The source alone and the source beside the reading are one editor: a note that opens in one of them leaves nothing of
+/// the note before for the other.
+#[test]
+fn undo_never_brings_back_another_note_through_a_change_of_view() {
+    use ViewMode::{Edit, Read, Split};
+    // The view the first note is written in, the ones the second passes through, and the one that undoes.
+    let paths: [&[ViewMode]; 8] = [
+        &[Split, Edit, Split],
+        &[Edit, Split, Edit],
+        &[Split, Split, Edit],
+        &[Edit, Edit, Split],
+        &[Split, Read, Split],
+        &[Edit, Read, Edit],
+        &[Split, Read, Edit],
+        &[Edit, Read, Split],
+    ];
+    for path in paths {
+        for typed in [false, true] {
+            let vault = vault("undo-views");
+            let mut harness = writing(&vault, "Alfa.md");
+            let show = |harness: &mut Shell, view: ViewMode| {
+                app(harness).vault.view = view;
+                harness.run_steps(3);
+            };
+            show(&mut harness, path[0]);
+            harness.get_by_role(Role::MultilineTextInput).focus();
+            harness.run_steps(2);
+            if typed {
+                harness.event(egui::Event::Text("digitado".into()));
+                harness.run_steps(2);
+            }
+            show(&mut harness, path[1]);
+            app(&mut harness).vault.open_note(&vault.0.join("Beta.md"));
+            harness.run_steps(3);
+            show(&mut harness, path[2]);
+            harness.get_by_role(Role::MultilineTextInput).focus();
+            harness.run_steps(2);
+            let shown = text(&mut harness);
+            assert!(shown.contains("Beta"));
+            for _ in 0..3 {
+                press(&mut harness, Modifiers::COMMAND, Key::Z);
+                assert_eq!(text(&mut harness), shown, "{path:?}, typed: {typed}");
+            }
+        }
+    }
+}
+
+/// What was typed is undone in the other view of the same note, too: it is one history.
+#[test]
+fn undo_goes_on_in_the_other_view_of_the_same_note() {
+    let vault = vault("undo-same");
+    let mut harness = writing(&vault, "Alfa.md");
+    let shown = text(&mut harness);
+    harness.event(egui::Event::Text("digitado".into()));
+    harness.run_steps(2);
+    app(&mut harness).vault.view = ViewMode::Split;
+    harness.run_steps(3);
+    harness.get_by_role(Role::MultilineTextInput).focus();
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text(&mut harness), shown);
+}
+
 /// What the app writes in the open note for the person is undone like something typed.
 #[test]
 fn undo_takes_back_what_the_app_wrote_in_the_open_note() {
