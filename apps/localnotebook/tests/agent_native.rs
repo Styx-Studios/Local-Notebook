@@ -240,7 +240,8 @@ fn bridge_as(mut cmd: Command, args: &[&str]) -> (String, String) {
     let mut child = cmd.spawn().expect("the app starts");
     let mut stdin = child.stdin.take().expect("stdin");
     // The bridge may refuse before it reads anything: a closed pipe is then not this test's error.
-    let _ = writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"command_run","arguments":{{"id":"vault.inspect"}}}}}}"#);
+    let _ =
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"command_run","arguments":{{"id":"vault.inspect"}}}}}}"#);
     let _ = stdin.flush();
     drop(stdin);
     let output = child.wait_with_output().expect("the bridge ends");
