@@ -489,6 +489,7 @@ fn reading_pane(ui: &mut egui::Ui, state: &mut VaultState, images: &mut Images) 
 fn find_bar(ui: &mut egui::Ui, state: &mut VaultState) {
     ui.horizontal(|ui| {
         let field = ui.add(egui::TextEdit::singleline(&mut state.find.query).hint_text(tl!("Find in this note")).desired_width(200.0));
+        state.find.field = Some(field.id);
         if state.find.focus {
             field.request_focus();
             state.find.focus = false;

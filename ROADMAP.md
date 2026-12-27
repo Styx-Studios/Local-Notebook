@@ -41,6 +41,7 @@ list what changed in each version.
   shortcut reaches the app or the note, and no key grades a card. `Esc` closes the one in front, and the note gets the
   keyboard back where it was, as it does from the command palette and from the review. The Settings, the About and the Help may stay open beside the note: a click in the note gives it the
   keyboard and the shortcuts. `Tab` goes around in what is in front.
+  In the reading view, which has no source to click in, `Ctrl+F` finds in the note beside them all the same.
 - **Two windows** may be open at once: each writes to the settings only what was changed in it, and a settings file
   that cannot be understood is kept aside as `prefs.unreadable.json`.
 - **An update waits for work in progress**: text or reviews that are not on disk, a dialog or a file picker, an answer

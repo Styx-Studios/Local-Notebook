@@ -8,6 +8,7 @@ use egui::{Key, Modifiers};
 use super::front_tests::{app, caret_after, vault, writing};
 use super::*;
 use crate::app::WindowForTest;
+use crate::vault_state::ViewMode;
 
 /// A way in.
 #[derive(Debug, Clone, Copy)]
@@ -308,4 +309,39 @@ fn tab_on_the_page_beside_the_help_stays_on_the_page() {
     press(&mut harness, Modifiers::NONE, Key::Tab);
     let after = harness.ctx.memory(|memory| memory.focused()).expect("the next control");
     assert!(after != before && behind(&harness, after));
+}
+
+/// In the reading view the note cannot take the keyboard from the Help by a click in its source: `Ctrl+F` is the note's
+/// all the same, and `Esc` closes the bar before the window.
+#[test]
+fn find_works_in_the_note_being_read_beside_a_window() {
+    for beside in [WindowForTest::Help, WindowForTest::Settings, WindowForTest::About] {
+        let vault = vault("keyboard-find");
+        let mut harness = quiet_shell_on(&vault, "Nota.md", ViewMode::Read);
+        app(&mut harness).open_window_for_test(beside);
+        harness.run_steps(4);
+        press(&mut harness, Modifiers::COMMAND, Key::F);
+        assert!(app(&mut harness).vault.find.open, "Ctrl+F does nothing beside {beside:?}");
+        text(&mut harness, "tarefa");
+        assert_eq!(app(&mut harness).vault.find.query, "tarefa");
+        assert_eq!(app(&mut harness).vault.find.total, 1);
+        press(&mut harness, Modifiers::NONE, Key::Escape);
+        assert!(!app(&mut harness).vault.find.open, "Esc left the bar open");
+        assert!(app(&mut harness).window_in_front_for_test(), "Esc closed {beside:?} with the bar");
+        // A control of the window has the keyboard: the key is the window's.
+        press(&mut harness, Modifiers::NONE, Key::Tab);
+        press(&mut harness, Modifiers::COMMAND, Key::F);
+        assert!(!app(&mut harness).vault.find.open, "Ctrl+F went through {beside:?}");
+        press(&mut harness, Modifiers::NONE, Key::Escape);
+        assert!(!app(&mut harness).window_in_front_for_test());
+    }
+    // What asks for something keeps it.
+    for asks in [WindowForTest::NewNote, WindowForTest::Palette, WindowForTest::Flashcards] {
+        let vault = vault("keyboard-find-not");
+        let mut harness = quiet_shell_on(&vault, "Nota.md", ViewMode::Read);
+        app(&mut harness).open_window_for_test(asks);
+        harness.run_steps(4);
+        press(&mut harness, Modifiers::COMMAND, Key::F);
+        assert!(!app(&mut harness).vault.find.open, "Ctrl+F went through {asks:?}");
+    }
 }

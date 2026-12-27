@@ -17,6 +17,8 @@ pub struct Find {
     pub total: usize,
     /// Set when the bar opens: the field takes the keyboard once, and not every frame after.
     pub focus: bool,
+    /// The field, from the last drawn frame.
+    pub field: Option<egui::Id>,
     /// The view must bring the current match into sight **once** (the bar opened, the query changed,
     /// the reader walked the matches). Scrolling on every frame would win against the wheel, and a
     /// note being read could not be scrolled while a match is highlighted.

@@ -2124,6 +2124,29 @@ impl LocalApp {
         ctx.request_repaint();
     }
 
+    /// Whether the note is only read, beside the Settings, the About or the Help, and none of them has the keyboard. In
+    /// the reading view there is no source to click in, which is how the note takes the keyboard in the others.
+    fn reads_beside_a_window(&self, ctx: &egui::Context) -> bool {
+        self.vault.view == ViewMode::Read
+            && !self.under_a_modal(ctx)
+            && !self.asks_for_something()
+            && !self.palette.is_open()
+            && ctx.memory(|memory| memory.focused()).is_none_or(|id| Self::on_the_page(ctx, id))
+    }
+
+    /// `Esc` typed in the find bar closes it, and not the window that is open beside the note.
+    fn escape_closes_the_find_bar(&mut self, ctx: &egui::Context) -> bool {
+        // egui takes the focus from a field in the frame of the `Esc`: who had it is what counts.
+        let typing = self.vault.find.open
+            && !self.under_a_modal(ctx)
+            && self.vault.find.field.is_some_and(|field| ctx.memory(|memory| memory.had_focus_last_frame(field)));
+        let closes = typing && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if closes {
+            self.vault.find.close();
+        }
+        closes
+    }
+
     /// `Esc` closes the window in front, as the Help says: a dialog that asks for something, then the Settings, the
     /// About and the Help. The flashcards' and the held dialog take their own, and so does an open list.
     fn escape_closes_the_window_in_front(&mut self, ctx: &egui::Context) -> bool {
@@ -2255,8 +2278,20 @@ impl LocalApp {
                 self.palette.toggle();
                 wake = true;
             }
+        } else if covered && self.escape_closes_the_find_bar(ctx) {
+            wake = true;
         } else if covered {
             wake |= self.escape_closes_the_window_in_front(ctx);
+        }
+        // Find in the note being read: `Ctrl+F` opens the bar over the reading view (`Ctrl+Shift+F`
+        // is the vault search). Nothing to scroll in the editor, so the key is ignored there.
+        if ctx.input(|input| input.modifiers.command && !input.modifiers.shift && input.key_pressed(egui::Key::F))
+            && (keys || self.reads_beside_a_window(ctx))
+            && self.vault.view.shows_reading()
+            && self.vault.active.is_some()
+        {
+            self.vault.find.open();
+            wake = true;
         }
         if keys {
             let save_shortcut = ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::S));
@@ -2314,15 +2349,6 @@ impl LocalApp {
             }
             if ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::Num0)) {
                 self.vault.zoom = 1.0;
-                wake = true;
-            }
-            // Find in the note being read: `Ctrl+F` opens the bar over the reading view (`Ctrl+Shift+F`
-            // is the vault search). Nothing to scroll in the editor, so the key is ignored there.
-            if ctx.input(|input| input.modifiers.command && !input.modifiers.shift && input.key_pressed(egui::Key::F))
-                && self.vault.view.shows_reading()
-                && self.vault.active.is_some()
-            {
-                self.vault.find.open();
                 wake = true;
             }
             // A note at random: the reader's "get me somewhere I have not been today".
