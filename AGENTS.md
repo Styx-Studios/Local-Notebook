@@ -111,7 +111,7 @@ changing anything:** the rules below are the summary, not the whole.
   the Settings, the About, the Help, the dialogs of a note, the flashcards, the AI connection) stops the window's keys
   and the review's; `editor_keys::behind_a_modal` stops the editor's. The Settings, the About and the Help are used
   beside the note, and cover nothing while the note has the keyboard. A window that opens takes the keyboard from the
-  note, and gives it back, and so do the palette and the review (`LocalApp::layers`; a new one goes there, and into
+  note, and gives it back, and so do the palette, the review and the vault's windows (`LocalApp::layers`; a new one goes there, and into
   `src/ui_tests/keyboard_tests.rs`, which opens and closes them with real clicks and keys: a hook hides that the click
   took the keyboard before the window was there). A new shortcut goes after the check and into
   `src/ui_tests/front_tests.rs`.

@@ -345,3 +345,224 @@ fn find_works_in_the_note_being_read_beside_a_window() {
         assert!(!app(&mut harness).vault.find.open, "Ctrl+F went through {asks:?}");
     }
 }
+
+/// The keyboard passes by the page for a frame when `Tab` goes around: that is nobody's choice, and the note is still
+/// the one to get it back.
+#[test]
+fn the_note_has_the_keyboard_again_after_tab_in_what_was_over_it() {
+    let windows = [
+        Open::Click(&["Settings"]),
+        Open::Click(&["Help", "About Local Notebook"]),
+        Open::Click(&["Help", "Keyboard shortcuts and help"]),
+        Open::Click(&["File", "New note…"]),
+        Open::Click(&["File", "Rename note…"]),
+        Open::Click(&["AI", "Connection…"]),
+        Open::Shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::K),
+        Open::Shortcut(Modifiers::COMMAND, Key::K),
+    ];
+    let mut lost = Vec::new();
+    for window in windows {
+        for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+            // Once, and more than once around the longest of them (the palette).
+            for times in [1, 70] {
+                let vault = vault("keyboard-around");
+                let mut harness = writing(&vault);
+                caret_after(&mut harness, "tarefa");
+                open(&mut harness, window);
+                for _ in 0..times {
+                    harness.key_press_modifiers(modifiers, Key::Tab);
+                    harness.run_steps(2);
+                }
+                press(&mut harness, Modifiers::NONE, Key::Escape);
+                assert!(!app(&mut harness).something_is_up_for_test(), "{window:?} is still open");
+                text(&mut harness, "Q");
+                if !app(&mut harness).vault.buffer.contains("tarefaQ") {
+                    lost.push(format!("{window:?}, {modifiers:?} Tab, {times}"));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "the note did not get the keyboard back:\n{}", lost.join("\n"));
+}
+
+/// `Shift+Tab` held down over the note: the keys that arrive while the keyboard passes by the source are not the note's.
+#[test]
+fn a_tab_held_down_does_not_indent_the_note_behind() {
+    for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+        let vault =
+            Scratch::new("keyboard-held-tab", &[("Nota.md", "- um\n  - [ ] sub\n"), ("Outra.md", "# Outra\n"), ("Terceira.md", "# Terceira\n")]);
+        let mut harness = writing(&vault);
+        app(&mut harness).vault.view = ViewMode::Edit;
+        harness.run_steps(2);
+        caret_after(&mut harness, "sub");
+        let before = app(&mut harness).vault.buffer.clone();
+        open(&mut harness, Open::Click(&["Settings"]));
+        harness.input_mut().events.push(egui::Event::ModifiersChanged(modifiers));
+        for _ in 0..60 {
+            harness.input_mut().events.push(egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: true, modifiers });
+            harness.step();
+            assert_eq!(app(&mut harness).vault.buffer, before, "{modifiers:?} Tab reached the note");
+        }
+        harness.input_mut().events.push(egui::Event::ModifiersChanged(Modifiers::NONE));
+        harness.run_steps(3);
+        let focused = harness.ctx.memory(|memory| memory.focused()).expect("a control of the window");
+        assert!(!behind(&harness, focused), "the keyboard stayed behind the Settings");
+        press(&mut harness, Modifiers::NONE, Key::Escape);
+        text(&mut harness, "Q");
+        assert!(app(&mut harness).vault.buffer.contains("subQ"), "the note did not get the keyboard back");
+    }
+}
+
+/// The review and the Help over the same note, opened in either order: with the Help closed the keys are the review's,
+/// and with the review closed they are the note's.
+#[test]
+fn closing_the_help_leaves_the_keys_to_the_review() {
+    let help = Open::Click(&["Help", "Keyboard shortcuts and help"]);
+    let reviews = [Open::Click(&["Review", "Review the whole vault"]), Open::Click(&["1 card due"])];
+    for review in reviews {
+        for order in [[help, review], [review, help]] {
+            let vault = vault("keyboard-review-help");
+            let mut harness = writing(&vault);
+            caret_after(&mut harness, "tarefa");
+            let before = app(&mut harness).vault.buffer.clone();
+            for way_in in order {
+                open(&mut harness, way_in);
+            }
+            press(&mut harness, Modifiers::NONE, Key::Escape);
+            assert!(!app(&mut harness).window_in_front_for_test() && app(&mut harness).review_for_test().open, "{order:?}");
+            text(&mut harness, " ");
+            press(&mut harness, Modifiers::NONE, Key::Space);
+            assert!(app(&mut harness).review_for_test().progress_for_test().1, "Space did not reveal the card: {order:?}");
+            text(&mut harness, "3");
+            press(&mut harness, Modifiers::NONE, Key::Num3);
+            assert_eq!(app(&mut harness).review_for_test().progress_for_test().3, 1, "3 did not grade the card: {order:?}");
+            assert_eq!(app(&mut harness).vault.buffer, before, "{order:?}");
+            press(&mut harness, Modifiers::NONE, Key::Escape);
+            assert!(!app(&mut harness).something_is_up_for_test());
+            text(&mut harness, "Q");
+            assert!(app(&mut harness).vault.buffer.contains("tarefaQ"), "the note did not get the keyboard back: {order:?}");
+        }
+    }
+}
+
+/// Another deck, or the review started again, is the same review for the note under it.
+#[test]
+fn another_deck_does_not_forget_the_note() {
+    let again: [&[&str]; 2] = [&["Deck", "Nota ("], &["Review", "Review the whole vault"]];
+    for again in again {
+        let vault = vault("keyboard-deck");
+        let mut harness = writing(&vault);
+        caret_after(&mut harness, "tarefa");
+        open(&mut harness, Open::Click(&["Review", "Review the whole vault"]));
+        for name in again {
+            click(&mut harness, name);
+        }
+        press(&mut harness, Modifiers::NONE, Key::Escape);
+        assert!(!app(&mut harness).something_is_up_for_test(), "{again:?}");
+        text(&mut harness, "Q");
+        assert!(app(&mut harness).vault.buffer.contains("tarefaQ"), "{again:?}");
+    }
+}
+
+/// A screen reader presses the X of the review while another control of the panel has the keyboard: both are gone.
+#[test]
+fn the_note_has_the_keyboard_after_a_screen_reader_closes_the_review() {
+    let vault = vault("keyboard-reader");
+    let mut harness = writing(&vault);
+    caret_after(&mut harness, "tarefa");
+    open(&mut harness, Open::Click(&["Review", "Review the whole vault"]));
+    harness.get_by_label_contains("Reveal").focus();
+    harness.run_steps(2);
+    harness.get_all_by_role_and_label(Role::Button, "Close").last().expect("the X of the panel").click_accesskit();
+    harness.run_steps(4);
+    assert!(!app(&mut harness).something_is_up_for_test());
+    text(&mut harness, "Q");
+    assert!(app(&mut harness).vault.buffer.contains("tarefaQ"));
+}
+
+/// `Esc` closes the find bar before the window beside the note, wherever in the bar the keyboard is; `Enter` walks the
+/// matches and leaves the keyboard in the field.
+#[test]
+fn the_find_bar_beside_the_help_has_its_keys() {
+    let reading = || {
+        let vault = Scratch::new("keyboard-bar", &[("Nota.md", "# Nota\n\nlacuna, lacuna e lacuna\n")]);
+        let mut harness = quiet_shell_on(&vault, "Nota.md", ViewMode::Read);
+        app(&mut harness).open_window_for_test(WindowForTest::Help);
+        harness.run_steps(4);
+        press(&mut harness, Modifiers::COMMAND, Key::F);
+        text(&mut harness, "lacuna");
+        harness.run_steps(2);
+        assert_eq!(app(&mut harness).vault.find.total, 3);
+        (vault, harness)
+    };
+    let (_vault, mut harness) = reading();
+    for (modifiers, current) in [(Modifiers::NONE, 1), (Modifiers::NONE, 2), (Modifiers::NONE, 0), (Modifiers::SHIFT, 2)] {
+        press(&mut harness, modifiers, Key::Enter);
+        assert_eq!(app(&mut harness).vault.find.current, current, "{modifiers:?} Enter");
+    }
+    text(&mut harness, "s");
+    assert_eq!(app(&mut harness).vault.find.query, "lacunas", "Enter took the keyboard from the field");
+
+    for step in ["Enter", "Next match", "Close the find bar", "a click"] {
+        let (_vault, mut harness) = reading();
+        match step {
+            "Enter" => press(&mut harness, Modifiers::NONE, Key::Enter),
+            "a click" => click(&mut harness, "Next match"),
+            control => {
+                harness.get_by_label(control).focus();
+                harness.run_steps(2);
+            }
+        }
+        press(&mut harness, Modifiers::NONE, Key::Escape);
+        assert!(!app(&mut harness).vault.find.open, "{step}: Esc left the bar open");
+        assert!(app(&mut harness).window_in_front_for_test(), "{step}: Esc closed the Help first");
+        press(&mut harness, Modifiers::NONE, Key::Escape);
+        assert!(!app(&mut harness).window_in_front_for_test(), "{step}");
+    }
+}
+
+/// A note at random opens at its start for who was writing, by the palette as by its own key.
+#[test]
+fn a_random_note_opens_at_its_start_by_the_palette_too() {
+    for way_in in [Open::Shortcut(Modifiers::COMMAND, Key::R), Open::Palette("Random")] {
+        let vault = vault("keyboard-random");
+        let mut harness = writing(&vault);
+        let before = app(&mut harness).vault.active.clone();
+        open(&mut harness, way_in);
+        assert_ne!(app(&mut harness).vault.active, before);
+        text(&mut harness, "Q");
+        let buffer = app(&mut harness).vault.buffer.clone();
+        assert!(buffer.starts_with('Q'), "{way_in:?}: {buffer:?}");
+    }
+}
+
+/// The calendar, the connections and the diagnostics come up over the note: opened by the palette, the note does not get
+/// the keyboard under them, and it does when they close.
+#[test]
+fn the_vaults_windows_do_not_leave_the_keyboard_behind_them() {
+    for (command, menu) in
+        [("Show the calendar", "Show the calendar"), ("Show the conn", "Show the connections"), ("Vault diag", "Vault diagnostics")]
+    {
+        for way_in in [Open::Palette(command), Open::Click(&["View"])] {
+            let vault = vault("keyboard-vault-window");
+            let mut harness = writing(&vault);
+            caret_after(&mut harness, "tarefa");
+            let before = app(&mut harness).vault.buffer.clone();
+            open(&mut harness, way_in);
+            if matches!(way_in, Open::Click(_)) {
+                click(&mut harness, menu);
+            }
+            assert!(harness.query_all_by_label("Close window").next().is_some(), "{command} did not open by {way_in:?}");
+            text(&mut harness, "Z");
+            assert_eq!(app(&mut harness).vault.buffer, before, "typed in the note behind {command}");
+            close(&mut harness, X);
+            text(&mut harness, "Q");
+            assert!(app(&mut harness).vault.buffer.contains("tarefaQ"), "the note did not get the keyboard back from {command}, {way_in:?}");
+            // The `Tab` of who looks for the window's controls does not indent the note.
+            let before = app(&mut harness).vault.buffer.clone();
+            open(&mut harness, Open::Palette(command));
+            press(&mut harness, Modifiers::NONE, Key::Tab);
+            assert_eq!(app(&mut harness).vault.buffer, before, "Tab indented the note behind {command}");
+        }
+    }
+}

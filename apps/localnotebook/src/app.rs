@@ -162,12 +162,19 @@ pub struct LocalApp {
     /// The window's context: the end of the session arrives outside of a frame.
     egui: egui::Context,
     /// What had the keyboard when each of [`LocalApp::layers`] came up, for the ones that are up.
-    under: [Option<Option<egui::Id>>; 3],
+    under: [Option<Option<egui::Id>>; LAYERS],
     /// What of the page has the keyboard, or had it until the click that is being made.
     page_focus: Option<egui::Id>,
     /// A `Tab` pressed in what is in front, for the frame of the key and the next one (egui moves the keyboard in either).
     tab: Option<Tab>,
+    /// Where the review's panel was drawn in this frame.
+    review_rect: Option<egui::Rect>,
+    /// What had the keyboard when the last frame ended: an `Esc` takes it from a field before anyone is asked.
+    last_focus: Option<egui::Id>,
 }
+
+/// How many [`LocalApp::layers`] there are; the last one is what comes over the others.
+const LAYERS: usize = 8;
 
 impl LocalApp {
     /// Give the window the control channel and the roots it enforces (`--control PORT`).
@@ -376,9 +383,11 @@ impl LocalApp {
             close_without_saving: false,
             session_end: closing::SessionEnd::default(),
             egui: ctx.clone(),
-            under: [None; 3],
+            under: [None; LAYERS],
             page_focus: None,
             tab: None,
+            review_rect: None,
+            last_focus: None,
         }
     }
 
@@ -529,6 +538,12 @@ impl LocalApp {
         let labels = craft_palette::Labels { placeholder: tl!("Search commands"), empty: tl!("No command matches.") };
         if let Some(id) = self.palette.show(ctx, &labels, &commands) {
             self.run_command(ctx, &id);
+            // The source gets the keyboard back after the palette: the note that is new in it opens at its start, as it
+            // does for `Ctrl+R`, and not at its end, where a source without a caret is typed in.
+            let writing = self.under[LAYERS - 1].flatten() == Some(crate::editor::source_id());
+            if id == "view.random" && writing && self.vault.view != ViewMode::Read {
+                self.vault.pending_selection = Some(localnotebook_editor::Selection::caret(0));
+            }
         }
     }
 
@@ -861,11 +876,13 @@ impl LocalApp {
                 }
             });
         }
+        self.review_rect = None;
         if self.review.open {
             let ceiling = panel_ceiling(ui.available_width(), 0.5, 520.0);
-            egui::Panel::right("review").resizable(true).default_size(320.0).max_size(ceiling).show(ui, |ui| {
+            let panel = egui::Panel::right("review").resizable(true).default_size(320.0).max_size(ceiling).show(ui, |ui| {
                 self.review.ui(ui, &mut self.vault, &mut self.images);
             });
+            self.review_rect = Some(panel.response.rect);
         }
         if self.chat.open {
             let ceiling = panel_ceiling(ui.available_width(), 0.5, 560.0);
@@ -2005,10 +2022,19 @@ impl LocalApp {
         self.chat.settings_open || self.dialog.is_some() || self.flashcards.open
     }
 
-    /// What takes the keyboard from the page, the lowest first: the review, the windows that are used beside the note,
-    /// and what comes over those too (the palette and the windows that ask for something).
-    fn layers(&self) -> [bool; 3] {
-        [self.review.open, self.window_beside(), self.palette.is_open() || self.asks_for_something()]
+    /// What takes the keyboard from the page: the review, which is on the page itself, each window that is used beside
+    /// the note, and what comes over those too (the palette and the windows that ask for something).
+    fn layers(&self) -> [bool; LAYERS] {
+        [
+            self.review.open,
+            self.diagnostics_open,
+            self.connections_open,
+            self.calendar_open,
+            self.help_open,
+            self.about_open,
+            self.settings_open,
+            self.palette.is_open() || self.asks_for_something(),
+        ]
     }
 
     /// Whether `id` was drawn by the page or the top bar, and not by a window, a menu or the palette.
@@ -2023,10 +2049,14 @@ impl LocalApp {
     /// gives it back when that closes. Called after the page and before the windows, whose fields may ask for it.
     ///
     /// - Who gets it back is who had it on the page: by the time a window opens the click that opened it has taken the
-    ///   focus away, and the palette that opened it had its own field.
-    /// - One layer in the place of another (the palette runs "Settings", or starts the review) inherits it.
+    ///   focus away, and the palette that opened it had its own field. A control of the review is never the one: the
+    ///   review's keys work with the keyboard in no field.
+    /// - One layer in the place of another (the palette runs "Settings") inherits it, and the review that starts under
+    ///   an open window takes it from there: the window that closes then has nothing to give to the note.
+    /// - Of the windows used beside the note, the last one to close gives it back.
     /// - A click on the note beside an open window is the person's choice, and stands. So does what the page itself asked
-    ///   for, as the search field does when the palette opens the search.
+    ///   for, as the search field does when the palette opens the search. A `Tab` that passes by the page on its way
+    ///   around the window ([`Self::keep_the_tab_in_front`]) is no choice.
     fn keep_the_keyboard_in_front(&mut self, ctx: &egui::Context) {
         if self.under_a_modal(ctx) {
             // The card and the held dialog have it, and what they cover opens and closes nothing.
@@ -2034,44 +2064,48 @@ impl LocalApp {
             return;
         }
         let open = self.layers();
-        let on_the_page = ctx.memory(|memory| memory.focused()).filter(|&id| Self::on_the_page(ctx, id));
+        // What was drawn now: the control of a panel that closed still has the focus, and is gone.
+        let widget = ctx.memory(|memory| memory.focused()).and_then(|id| ctx.viewport(|view| view.this_pass.widgets.get(id).copied()));
+        let page = widget.filter(|widget| self.tab.is_none() && widget.layer_id == egui::LayerId::background());
+        let in_the_review = page.is_some_and(|widget| self.review_rect.is_some_and(|rect| rect.contains(widget.rect.center())));
+        let choice = page.filter(|_| !in_the_review).map(|widget| widget.id);
         let clicking = ctx.input(|input| input.pointer.any_down() || input.pointer.any_released()) || egui::Popup::is_any_open(ctx);
-        if on_the_page.is_some() || !clicking {
-            self.page_focus = on_the_page;
+        if choice.is_some() || !clicking {
+            self.page_focus = choice;
         }
-        // A review that starts again takes the keyboard again.
+
+        // What is to be given: to what opens now, or to the page.
+        let mut back = None;
         if self.review.take_the_start() {
+            // A review that starts, also again, takes the keyboard from the note wherever it was waiting.
+            for under in self.under.iter_mut().rev().flatten() {
+                back = back.or(under.take());
+            }
             self.under[0] = None;
         }
-
-        // The review's button that closed it by the keyboard still has the focus, and is gone.
-        let by_its_button =
-            self.under[0].is_some() && !open[0] && ctx.input(|input| input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space));
-
-        // What closed, from the top: its keyboard goes to the page, or waits under what is still open above it.
-        let mut back = None;
-        for layer in (0..open.len()).rev() {
+        for layer in (0..LAYERS).rev() {
             if open[layer] {
                 continue;
             }
             let Some(before) = self.under[layer].take() else { continue };
-            match self.under.iter_mut().skip(layer + 1).find_map(Option::as_mut) {
-                Some(above) => *above = above.or(before),
+            // What came over the others gives it back at once; the others, when no window is left.
+            let left = if layer + 1 == LAYERS { None } else { self.under.iter_mut().skip(1).find_map(Option::as_mut) };
+            match left {
+                Some(left) => *left = left.or(before),
                 None => back = back.or(before),
             }
         }
-        // What opened, from the bottom. While something is open, the page's last choice is the one to go back to; the
-        // review is on the page itself, and its own buttons are no place to go back to.
+        // While something is open, the page's last choice is the one to go back to; under the review, only the note is.
         let mut opened = false;
         for (layer, (under, open)) in self.under.iter_mut().zip(open).enumerate() {
             if open && under.is_none() {
-                *under = Some(back.take().or(self.page_focus));
+                *under = Some(self.page_focus.or(back.take()));
                 opened = true;
             } else if let Some(before) = under
-                && on_the_page.is_some()
+                && choice.is_some()
                 && (layer > 0 || self.vault.editor_focused)
             {
-                *before = on_the_page;
+                *before = choice;
             }
         }
         if opened {
@@ -2079,7 +2113,7 @@ impl LocalApp {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
             self.vault.editor_focused = false;
-        } else if back.is_some() && (on_the_page.is_none() || by_its_button) {
+        } else if back.is_some() && choice.is_none() && !(in_the_review && open[0]) {
             self.refocus = back;
         }
     }
@@ -2094,9 +2128,14 @@ impl LocalApp {
         if let Some(backwards) = pressed
             && (covered || self.palette.is_open())
             && !self.under_a_modal(ctx)
-            && !on_the_page()
+            && (self.tab.is_some() || !on_the_page())
         {
             self.tab = Some(Tab { backwards, late: false });
+            // The key is held down and the last one left the keyboard on the page for this frame: the source would
+            // take this one for an indent.
+            if on_the_page() {
+                ctx.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Key { key: egui::Key::Tab, .. })));
+            }
         }
     }
 
@@ -2125,6 +2164,10 @@ impl LocalApp {
             Some(id) => memory.request_focus(id),
             None => memory.surrender_focus(behind),
         });
+        // The source may have been the one it passed by. And with the key held down egui may be on its way to another
+        // control of the page: one more look.
+        self.vault.editor_focused = false;
+        self.tab = Some(Tab { late: true, ..tab });
         ctx.request_repaint();
     }
 
@@ -2138,13 +2181,15 @@ impl LocalApp {
             && ctx.memory(|memory| memory.focused()).is_none_or(|id| Self::on_the_page(ctx, id))
     }
 
-    /// `Esc` typed in the find bar closes it, and not the window that is open beside the note.
+    /// `Esc` closes the find bar before the window that is open beside the note: when the keyboard was in the bar or
+    /// elsewhere on the page, and in the reading view also when it was nowhere.
     fn escape_closes_the_find_bar(&mut self, ctx: &egui::Context) -> bool {
-        // egui takes the focus from a field in the frame of the `Esc`: who had it is what counts.
-        let typing = self.vault.find.open
+        let the_notes = self.vault.find.open
             && !self.under_a_modal(ctx)
-            && self.vault.find.field.is_some_and(|field| ctx.memory(|memory| memory.had_focus_last_frame(field)));
-        let closes = typing && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            && !self.asks_for_something()
+            && !egui::Popup::is_any_open(ctx)
+            && self.last_focus.map_or(self.vault.view == ViewMode::Read, |id| Self::on_the_page(ctx, id));
+        let closes = the_notes && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if closes {
             self.vault.find.close();
         }
@@ -2480,6 +2525,7 @@ impl LocalApp {
         if self.refocus.is_some() || (closed && !self.under_a_modal(ui.ctx())) {
             ui.ctx().request_repaint();
         }
+        self.last_focus = ui.memory(|memory| memory.focused());
         self.schedule_autosave(ui.ctx());
     }
 }

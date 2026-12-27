@@ -225,12 +225,17 @@ fn markdown_layouter(ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32
     ui.ctx().fonts_mut(|fonts| fonts.layout_job(job))
 }
 
+/// The source editor's id, the same in every view: an id of the panel around it would give the note one undo history (and
+/// one caret) for the source alone and another for the source beside the reading, and only the one on screen is started
+/// over.
+pub fn source_id() -> egui::Id {
+    egui::Id::unique("note-editor")
+}
+
 fn editor_pane(ui: &mut egui::Ui, state: &mut VaultState) -> EditorAction {
     let mut action = EditorAction::None;
     let mut changed = false;
-    // The same in every view: an id of the panel around it would give the note one undo history (and one caret) for the
-    // source alone and another for the source beside the reading, and only the one on screen is started over.
-    let editor_id = egui::Id::unique("note-editor");
+    let editor_id = source_id();
 
     // Another text than the one the widget knows: before any key of this frame.
     if let Some(new) = state.new_text.take() {
@@ -489,7 +494,6 @@ fn reading_pane(ui: &mut egui::Ui, state: &mut VaultState, images: &mut Images) 
 fn find_bar(ui: &mut egui::Ui, state: &mut VaultState) {
     ui.horizontal(|ui| {
         let field = ui.add(egui::TextEdit::singleline(&mut state.find.query).hint_text(tl!("Find in this note")).desired_width(200.0));
-        state.find.field = Some(field.id);
         if state.find.focus {
             field.request_focus();
             state.find.focus = false;
@@ -499,7 +503,9 @@ fn find_bar(ui: &mut egui::Ui, state: &mut VaultState) {
             state.find.current = 0;
             state.find.scroll_to_current.set(true);
         }
-        if field.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        // egui takes the keyboard from the field on its `Enter`: the next one walks on, so it stays.
+        if (field.has_focus() || field.lost_focus()) && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            field.request_focus();
             if ui.input(|input| input.modifiers.shift) {
                 state.find.previous();
             } else {

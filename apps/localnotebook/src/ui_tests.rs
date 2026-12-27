@@ -2760,7 +2760,7 @@ fn is_source_editor_trap(finding: &craft_a11y::Finding) -> bool {
 /// A control of the page behind a window or the palette: `Tab` goes around in what is in front, and leaves these alone
 /// until it closes. A control of the window itself is never one of them.
 fn is_behind_the_front(harness: &mut Shell, finding: &craft_a11y::Finding) -> bool {
-    let front = harness.state_mut().as_mut().is_some_and(|app| app.something_is_up_for_test());
+    let front = harness.state_mut().as_mut().is_some_and(|app| app.window_in_front_for_test() || app.shell_state().2);
     let at = |page: bool| {
         harness.ctx.viewport(|view| {
             view.prev_pass.widgets.layers().filter(|(layer, _)| (**layer == egui::LayerId::background()) == page).any(|(_, widgets)| {
