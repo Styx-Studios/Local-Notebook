@@ -566,3 +566,119 @@ fn the_vaults_windows_do_not_leave_the_keyboard_behind_them() {
         }
     }
 }
+
+/// Another window beside the note does not keep the keyboard of the one that closes from who was writing.
+#[test]
+fn a_window_that_stays_open_beside_the_note_does_not_hold_the_keyboard() {
+    let menus: [&[&str]; 4] =
+        [&["View", "Show the calendar"], &["View", "Show the connections"], &["View", "Vault diagnostics"], &["Help", "Keyboard shortcuts and help"]];
+    let settings = Open::Click(&["Settings"]);
+    let review = Open::Click(&["Review", "Review the whole vault"]);
+    let mut lost = Vec::new();
+    for menu in menus {
+        for over in [settings, review] {
+            let vault = vault("keyboard-stays");
+            let mut harness = writing(&vault);
+            for name in menu {
+                click(&mut harness, name);
+            }
+            harness.get_by_role(Role::MultilineTextInput).focus();
+            harness.run_steps(3);
+            caret_after(&mut harness, "tarefa");
+            open(&mut harness, over);
+            // The review under the Help: the Help is the first that `Esc` closes.
+            let help = app(&mut harness).window_in_front_for_test() && matches!(over, Open::Click(["Review", ..]));
+            if help {
+                click(&mut harness, "Close");
+            } else {
+                press(&mut harness, Modifiers::NONE, Key::Escape);
+            }
+            assert!(harness.query_all_by_label("Close window").next().is_some(), "{menu:?} closed");
+            text(&mut harness, "Q");
+            // The review took the note from the Help when it started: it waits for the Help to close.
+            if help {
+                press(&mut harness, Modifiers::NONE, Key::Escape);
+                text(&mut harness, "Q");
+            }
+            if !app(&mut harness).vault.buffer.contains("tarefaQ") {
+                lost.push(format!("{menu:?}, {over:?}"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "the note did not get the keyboard back:\n{}", lost.join("\n"));
+}
+
+/// Whoever goes from the note to the review with the Help open is reviewing when the Help closes.
+#[test]
+fn a_click_in_the_review_under_the_help_keeps_the_digits_out_of_the_note() {
+    let vault = vault("keyboard-reveal");
+    let mut harness = writing(&vault);
+    // Room for the review beside the Help.
+    harness.set_size(egui::vec2(1900.0, 900.0));
+    harness.run_steps(2);
+    open(&mut harness, Open::Click(&["Review", "Review the whole vault"]));
+    harness.get_by_role(Role::MultilineTextInput).click();
+    harness.run_steps(3);
+    caret_after(&mut harness, "tarefa");
+    let before = app(&mut harness).vault.buffer.clone();
+    open(&mut harness, Open::Click(&["Help", "Keyboard shortcuts and help"]));
+    click(&mut harness, "Reveal");
+    assert!(app(&mut harness).review_for_test().progress_for_test().1, "the click did not reveal the card");
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(!app(&mut harness).window_in_front_for_test());
+    text(&mut harness, "3");
+    press(&mut harness, Modifiers::NONE, Key::Num3);
+    assert_eq!(app(&mut harness).vault.buffer, before, "the digit went into the note");
+    assert_eq!(app(&mut harness).review_for_test().progress_for_test().3, 1, "3 did not grade the card");
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    text(&mut harness, "Q");
+    assert!(app(&mut harness).vault.buffer.contains("tarefaQ"), "the note did not get the keyboard back from the review");
+}
+
+/// `Tab` and `Esc` in one frame, as a slow frame gets them: the window is gone, and there is nothing to go around in.
+#[test]
+fn a_tab_in_the_frame_the_window_closes_does_not_take_the_keyboard() {
+    let vault = vault("keyboard-tab-escape");
+    let mut harness = writing(&vault);
+    caret_after(&mut harness, "tarefa");
+    open(&mut harness, Open::Click(&["Settings"]));
+    for key in [Key::Tab, Key::Escape] {
+        harness.input_mut().events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    }
+    harness.step();
+    harness.run_steps(4);
+    assert!(!app(&mut harness).window_in_front_for_test());
+    text(&mut harness, "Q");
+    assert!(app(&mut harness).vault.buffer.contains("tarefaQ"));
+}
+
+/// A find bar that the source view does not show takes no `Esc`.
+#[test]
+fn a_find_bar_out_of_sight_does_not_take_the_escape() {
+    let vault = vault("keyboard-bar-hidden");
+    let mut harness = quiet_shell_on(&vault, "Nota.md", ViewMode::Edit);
+    app(&mut harness).vault.find.open();
+    app(&mut harness).vault.search.open = true;
+    app(&mut harness).open_window_for_test(WindowForTest::Help);
+    harness.run_steps(4);
+    harness.query_all_by_role(Role::TextInput).last().expect("the search field").focus();
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(!app(&mut harness).window_in_front_for_test(), "Esc went to the bar nobody sees");
+}
+
+/// A day of the calendar opens its note and closes the calendar, and the note has the keyboard, whoever had it before.
+#[test]
+fn a_day_of_the_calendar_closes_it_and_the_note_has_the_keyboard() {
+    for from_the_note in [true, false] {
+        let vault = vault("keyboard-day");
+        let mut harness = if from_the_note { writing(&vault) } else { quiet_shell_on(&vault, "Nota.md", ViewMode::Edit) };
+        open(&mut harness, Open::Click(&["View", "Show the calendar"]));
+        click(&mut harness, "15");
+        let note = app(&mut harness).vault.active.clone().and_then(|path| path.file_stem().map(|name| name.to_string_lossy().into_owned()));
+        assert!(note.as_deref().is_some_and(|name| name.ends_with("-15")), "{note:?}");
+        assert!(harness.query_all_by_label("Close window").next().is_none(), "the calendar is still open");
+        text(&mut harness, "Q");
+        assert!(app(&mut harness).vault.buffer.contains('Q'), "from the note: {from_the_note}");
+    }
+}

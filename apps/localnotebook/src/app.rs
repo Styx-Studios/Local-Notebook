@@ -175,6 +175,10 @@ pub struct LocalApp {
 
 /// How many [`LocalApp::layers`] there are; the last one is what comes over the others.
 const LAYERS: usize = 8;
+/// The calendar's place in them.
+const CALENDAR: usize = 3;
+/// The Help, the About and the Settings.
+const ABOUT_THE_APP: std::ops::Range<usize> = 4..7;
 
 impl LocalApp {
     /// Give the window the control channel and the roots it enforces (`--control PORT`).
@@ -1164,7 +1168,7 @@ impl LocalApp {
         if !self.calendar_open {
             return;
         }
-        let mut open = true;
+        let (mut open, mut picked) = (true, false);
         egui::Window::new(tl!("Calendar"))
             .open(&mut open)
             .default_size([330.0, 340.0])
@@ -1174,10 +1178,14 @@ impl LocalApp {
                 let marked = |iso: &str| self.vault.files.iter().any(|note| note.name == iso);
                 if let Some(iso) = calendar::show(ui, &mut self.calendar_month, &marked, i18n::code()) {
                     self.open_daily_note(&iso);
-                    self.calendar_open = false;
+                    picked = true;
                 }
             });
-        self.calendar_open = open;
+        self.calendar_open = open && !picked;
+        // The day's note is there to be written, whoever had the keyboard before. (Not for who is reviewing.)
+        if picked && !self.review.open && self.vault.view != ViewMode::Read {
+            self.under[CALENDAR] = Some(Some(crate::editor::source_id()));
+        }
     }
 
     /// Asks for a `.docx`/`.odt` to read into a note.
@@ -1997,8 +2005,9 @@ impl LocalApp {
         self.held.is_some() || ctx.memory(|memory| memory.top_modal_layer()).is_some()
     }
 
-    /// Whether a window that is about the app is open: it is used beside the note, and takes the keyboard. The vault's
-    /// own windows (the diagnostics, the connections, the calendar) don't take it, and don't count.
+    /// Whether a window that is about the app is open: it is used beside the note, and covers it until the note has the
+    /// keyboard. The vault's own windows (the diagnostics, the connections, the calendar) take the keyboard when they
+    /// open too ([`Self::layers`]), but cover nothing: the window's keys go on working.
     fn window_beside(&self) -> bool {
         self.settings_open || self.about_open || self.help_open
     }
@@ -2053,7 +2062,9 @@ impl LocalApp {
     ///   review's keys work with the keyboard in no field.
     /// - One layer in the place of another (the palette runs "Settings") inherits it, and the review that starts under
     ///   an open window takes it from there: the window that closes then has nothing to give to the note.
-    /// - Of the windows used beside the note, the last one to close gives it back.
+    /// - A window that closes gives it back at once, unless the Help, the About or the Settings is open and came up after
+    ///   the note had lost it: that one has the keyboard, and gives it back when it closes.
+    /// - Who goes to the review with a window open is reviewing when the window closes.
     /// - A click on the note beside an open window is the person's choice, and stands. So does what the page itself asked
     ///   for, as the search field does when the palette opens the search. A `Tab` that passes by the page on its way
     ///   around the window ([`Self::keep_the_tab_in_front`]) is no choice.
@@ -2074,6 +2085,20 @@ impl LocalApp {
             self.page_focus = choice;
         }
 
+        let into_the_review = ctx.input(|input| {
+            let clicked = input.pointer.any_pressed() || input.pointer.any_released();
+            input.pointer.interact_pos().filter(|_| clicked)
+        });
+        let into_the_review = into_the_review.is_some_and(|at| {
+            // Not a click in a window that is over the panel.
+            self.review_rect.is_some_and(|rect| rect.contains(at)) && ctx.layer_id_at(at).is_none_or(|layer| layer == egui::LayerId::background())
+        });
+        if in_the_review || into_the_review {
+            for under in self.under.iter_mut().skip(1).flatten() {
+                *under = None;
+            }
+        }
+
         // What is to be given: to what opens now, or to the page.
         let mut back = None;
         if self.review.take_the_start() {
@@ -2088,11 +2113,15 @@ impl LocalApp {
                 continue;
             }
             let Some(before) = self.under[layer].take() else { continue };
-            // What came over the others gives it back at once; the others, when no window is left.
-            let left = if layer + 1 == LAYERS { None } else { self.under.iter_mut().skip(1).find_map(Option::as_mut) };
-            match left {
-                Some(left) => *left = left.or(before),
-                None => back = back.or(before),
+            // What asks for something keeps it whatever closes under it.
+            if let Some(asks) = &mut self.under[LAYERS - 1] {
+                *asks = asks.or(before);
+                continue;
+            }
+            let has_it = self.under[ABOUT_THE_APP].iter_mut().flatten().find(|under| under.is_none());
+            match has_it {
+                Some(under) if layer + 1 < LAYERS => *under = before,
+                _ => back = back.or(before),
             }
         }
         // While something is open, the page's last choice is the one to go back to; under the review, only the note is.
@@ -2143,6 +2172,10 @@ impl LocalApp {
     /// there when nothing has the keyboard. Called after the windows, whose controls it reads.
     fn keep_the_tab_in_front(&mut self, ctx: &egui::Context) {
         let Some(tab) = self.tab.take() else { return };
+        if !self.window_beside() && !self.asks_for_something() && !self.palette.is_open() {
+            // It closed in the frame of the key: there is nothing to go around in.
+            return;
+        }
         let Some(behind) = ctx.memory(|memory| memory.focused()).filter(|&id| Self::on_the_page(ctx, id)) else {
             if !tab.late {
                 self.tab = Some(Tab { late: true, ..tab });
@@ -2185,6 +2218,7 @@ impl LocalApp {
     /// elsewhere on the page, and in the reading view also when it was nowhere.
     fn escape_closes_the_find_bar(&mut self, ctx: &egui::Context) -> bool {
         let the_notes = self.vault.find.open
+            && self.vault.view.shows_reading()
             && !self.under_a_modal(ctx)
             && !self.asks_for_something()
             && !egui::Popup::is_any_open(ctx)
