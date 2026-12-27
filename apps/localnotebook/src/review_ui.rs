@@ -132,6 +132,8 @@ pub struct Review {
     practice: bool,
     /// The deck as it was when the session started: what the header reports.
     scope: Scope,
+    /// A session started, and the window did not see it yet. See [`Review::take_the_start`].
+    started: bool,
 }
 
 impl Default for Review {
@@ -146,6 +148,7 @@ impl Default for Review {
             done: 0,
             practice: false,
             scope: Scope::default(),
+            started: false,
         }
     }
 }
@@ -156,7 +159,13 @@ impl Review {
         self.deck = deck;
         self.practice = false;
         self.open = true;
+        self.started = true;
         self.reload(state, 0);
+    }
+
+    /// Whether a session started since the last call: it takes the keyboard from the note.
+    pub fn take_the_start(&mut self) -> bool {
+        std::mem::take(&mut self.started)
     }
 
     /// Fills the queue from the schedule.

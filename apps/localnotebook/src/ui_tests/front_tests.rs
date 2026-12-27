@@ -10,17 +10,17 @@ use crate::vault_state::ViewMode;
 
 const CARD: &str = "# Nota\n\n- [ ] tarefa\n\n> [!card]- Pergunta?\n> Resposta.\n";
 
-fn app(harness: &mut Shell) -> &mut LocalApp {
+pub(super) fn app(harness: &mut Shell) -> &mut LocalApp {
     harness.state_mut().as_mut().expect("built")
 }
 
-fn vault(tag: &str) -> Scratch {
+pub(super) fn vault(tag: &str) -> Scratch {
     Scratch::new(tag, &[("Nota.md", CARD), ("Outra.md", "# Outra\n"), ("Terceira.md", "# Terceira\n")])
 }
 
 /// The window with the source and the reading view side by side, a note on each side of the history, and the keyboard
 /// in the note.
-fn writing(vault: &Scratch) -> Shell {
+pub(super) fn writing(vault: &Scratch) -> Shell {
     let mut harness = quiet_shell_on(vault, "Outra.md", ViewMode::Split);
     for note in ["Nota.md", "Terceira.md"] {
         app(&mut harness).vault.open_note(&vault.0.join(note));
@@ -36,7 +36,7 @@ fn writing(vault: &Scratch) -> Shell {
 }
 
 /// Puts the caret right after `text` in the note.
-fn caret_after(harness: &mut Shell, text: &str) {
+pub(super) fn caret_after(harness: &mut Shell, text: &str) {
     let vault = &mut app(harness).vault;
     let at = vault.buffer.find(text).expect("the text") + text.len();
     vault.pending_selection = Some(localnotebook_editor::Selection::caret(at));

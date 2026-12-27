@@ -18,6 +18,7 @@ use crate::panels::{self, PanelAction};
 use crate::vault_state::VaultState;
 
 mod front_tests;
+mod keyboard_tests;
 mod session_end_tests;
 mod undo_tests;
 

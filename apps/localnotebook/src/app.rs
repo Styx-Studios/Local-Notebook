@@ -161,10 +161,10 @@ pub struct LocalApp {
     session_end: closing::SessionEnd,
     /// The window's context: the end of the session arrives outside of a frame.
     egui: egui::Context,
-    /// A window or a dialog took the keyboard from the page, and what had it: it goes back there when the last one closes.
-    under_a_window: Option<Option<egui::Id>>,
-    /// The same for a window that asks for something, when another was already open beside the page.
-    under_a_question: Option<Option<egui::Id>>,
+    /// What had the keyboard when each of [`LocalApp::layers`] came up, for the ones that are up.
+    under: [Option<Option<egui::Id>>; 3],
+    /// What of the page has the keyboard, or had it until the click that is being made.
+    page_focus: Option<egui::Id>,
 }
 
 impl LocalApp {
@@ -234,6 +234,17 @@ impl LocalApp {
     #[cfg(test)]
     pub(crate) fn window_in_front_for_test(&self) -> bool {
         self.window_in_front()
+    }
+
+    /// Whether a window, the palette or the review is open.
+    #[cfg(test)]
+    pub(crate) fn something_is_up_for_test(&self) -> bool {
+        self.window_in_front() || self.palette.is_open() || self.review.open
+    }
+
+    #[cfg(test)]
+    pub(crate) fn review_for_test(&self) -> &Review {
+        &self.review
     }
 
     #[cfg(test)]
@@ -363,8 +374,8 @@ impl LocalApp {
             close_without_saving: false,
             session_end: closing::SessionEnd::default(),
             egui: ctx.clone(),
-            under_a_window: None,
-            under_a_question: None,
+            under: [None; 3],
+            page_focus: None,
         }
     }
 
@@ -1979,35 +1990,82 @@ impl LocalApp {
         self.chat.settings_open || self.dialog.is_some() || self.flashcards.open
     }
 
-    /// Takes the keyboard from the page when a window opens over it, or the note behind would still be typed in, and
-    /// gives it back when the last one closes. Called after the page and before the windows, whose fields may ask for
-    /// it. A click on the note beside an open window is the person's choice, and stands, until a window that asks for
-    /// something comes: that one takes the keyboard whatever is open, and gives it back by itself.
-    fn keep_the_keyboard_in_front(&mut self, ctx: &egui::Context) {
-        let in_front = self.window_in_front();
-        let mut under_a_window = self.under_a_window;
-        let mut under_a_question = self.under_a_question;
-        self.hand_the_keyboard_over(ctx, in_front, &mut under_a_window);
-        self.hand_the_keyboard_over(ctx, self.asks_for_something(), &mut under_a_question);
-        self.under_a_window = under_a_window;
-        self.under_a_question = under_a_question;
+    /// What takes the keyboard from the page, the lowest first: the review, the windows that are used beside the note,
+    /// and what comes over those too (the palette and the windows that ask for something).
+    fn layers(&self) -> [bool; 3] {
+        [self.review.open, self.settings_open || self.about_open || self.help_open, self.palette.is_open() || self.asks_for_something()]
     }
 
-    /// One layer of [`Self::keep_the_keyboard_in_front`]: `before` is what had the keyboard when it came up.
-    fn hand_the_keyboard_over(&mut self, ctx: &egui::Context, open: bool, before: &mut Option<Option<egui::Id>>) {
-        if open && before.is_none() {
-            let focused = ctx.memory(|memory| memory.focused());
-            *before = Some(focused);
-            if let Some(id) = focused {
+    /// Whether `id` was drawn by the page or the top bar, and not by a window, a menu or the palette.
+    fn on_the_page(ctx: &egui::Context, id: egui::Id) -> bool {
+        ctx.viewport(|view| {
+            let widget = view.this_pass.widgets.get(id).or_else(|| view.prev_pass.widgets.get(id));
+            widget.is_some_and(|widget| widget.layer_id == egui::LayerId::background())
+        })
+    }
+
+    /// Takes the keyboard from the page when something opens over it, or the note behind would still be typed in, and
+    /// gives it back when that closes. Called after the page and before the windows, whose fields may ask for it.
+    ///
+    /// - Who gets it back is who had it on the page: by the time a window opens the click that opened it has taken the
+    ///   focus away, and the palette that opened it had its own field.
+    /// - One layer in the place of another (the palette runs "Settings", or starts the review) inherits it.
+    /// - A click on the note beside an open window is the person's choice, and stands. So does what the page itself asked
+    ///   for, as the search field does when the palette opens the search.
+    fn keep_the_keyboard_in_front(&mut self, ctx: &egui::Context) {
+        if self.under_a_modal(ctx) {
+            // The card and the held dialog have it, and what they cover opens and closes nothing.
+            self.page_focus = None;
+            return;
+        }
+        let open = self.layers();
+        let on_the_page = ctx.memory(|memory| memory.focused()).filter(|&id| Self::on_the_page(ctx, id));
+        let clicking = ctx.input(|input| input.pointer.any_down() || input.pointer.any_released()) || egui::Popup::is_any_open(ctx);
+        if on_the_page.is_some() || !clicking {
+            self.page_focus = on_the_page;
+        }
+        // A review that starts again takes the keyboard again.
+        if self.review.take_the_start() {
+            self.under[0] = None;
+        }
+
+        // The review's button that closed it by the keyboard still has the focus, and is gone.
+        let by_its_button =
+            self.under[0].is_some() && !open[0] && ctx.input(|input| input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space));
+
+        // What closed, from the top: its keyboard goes to the page, or waits under what is still open above it.
+        let mut back = None;
+        for layer in (0..open.len()).rev() {
+            if open[layer] {
+                continue;
+            }
+            let Some(before) = self.under[layer].take() else { continue };
+            match self.under.iter_mut().skip(layer + 1).find_map(Option::as_mut) {
+                Some(above) => *above = above.or(before),
+                None => back = back.or(before),
+            }
+        }
+        // What opened, from the bottom. While something is open, the page's last choice is the one to go back to; the
+        // review is on the page itself, and its own buttons are no place to go back to.
+        let mut opened = false;
+        for (layer, (under, open)) in self.under.iter_mut().zip(open).enumerate() {
+            if open && under.is_none() {
+                *under = Some(back.take().or(self.page_focus));
+                opened = true;
+            } else if let Some(before) = under
+                && on_the_page.is_some()
+                && (layer > 0 || self.vault.editor_focused)
+            {
+                *before = on_the_page;
+            }
+        }
+        if opened {
+            if let Some(id) = ctx.memory(|memory| memory.focused()) {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
             self.vault.editor_focused = false;
-        } else if !open
-            && let Some(id) = before.take().flatten()
-            && self.held.is_none()
-            && ctx.memory(|memory| memory.focused()).is_none()
-        {
-            self.refocus = Some(id);
+        } else if back.is_some() && (on_the_page.is_none() || by_its_button) {
+            self.refocus = back;
         }
     }
 
@@ -2135,11 +2193,14 @@ impl LocalApp {
                 wake = true;
             }
         }
-        if covered {
+        if self.palette.is_open() && !self.under_a_modal(ctx) {
+            // Its own key closes it, also beside the Help.
+            if craft_palette::Palette::shortcut_pressed(ctx) {
+                self.palette.toggle();
+                wake = true;
+            }
+        } else if covered {
             wake |= self.escape_closes_the_window_in_front(ctx);
-        } else if self.palette.is_open() && craft_palette::Palette::shortcut_pressed(ctx) {
-            self.palette.toggle();
-            wake = true;
         }
         if keys {
             let save_shortcut = ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::S));
@@ -2327,7 +2388,9 @@ impl LocalApp {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         self.held_dialog(ui, self.held_escape);
-        if self.refocus.is_some() {
+        // What closed in this frame gives the keyboard back in the next one (under a modal, when the modal goes).
+        let closed = self.under.iter().zip(self.layers()).any(|(under, open)| under.is_some() && !open);
+        if self.refocus.is_some() || (closed && !self.under_a_modal(ui.ctx())) {
             ui.ctx().request_repaint();
         }
         self.schedule_autosave(ui.ctx());
