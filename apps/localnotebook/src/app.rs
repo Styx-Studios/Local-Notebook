@@ -1980,10 +1980,15 @@ impl LocalApp {
         self.held.is_some() || ctx.memory(|memory| memory.top_modal_layer()).is_some()
     }
 
-    /// Whether a window that is about the app, or that asks for something, is open over the page. The vault's own
-    /// windows (the diagnostics, the connections, the calendar) are used beside the note, and don't count.
+    /// Whether a window that is about the app is open: it is used beside the note, and takes the keyboard. The vault's
+    /// own windows (the diagnostics, the connections, the calendar) don't take it, and don't count.
+    fn window_beside(&self) -> bool {
+        self.settings_open || self.about_open || self.help_open
+    }
+
+    #[cfg(test)]
     fn window_in_front(&self) -> bool {
-        self.settings_open || self.about_open || self.help_open || self.chat.settings_open || self.dialog.is_some() || self.flashcards.open
+        self.window_beside() || self.asks_for_something()
     }
 
     /// Whether a card, a dialog or a window is over the page: the window's keys are not for what is behind it.
@@ -1992,8 +1997,7 @@ impl LocalApp {
     /// nothing. What asks for something (a dialog, the flashcards, the AI connection) does: its answer is about the note
     /// that was open.
     fn covered(&self, ctx: &egui::Context) -> bool {
-        let beside = self.settings_open || self.about_open || self.help_open;
-        self.under_a_modal(ctx) || self.asks_for_something() || (beside && !self.vault.editor_focused)
+        self.under_a_modal(ctx) || self.asks_for_something() || (self.window_beside() && !self.vault.editor_focused)
     }
 
     /// Whether a window is open that wants an answer, unlike the ones that are used beside the note.
@@ -2004,7 +2008,7 @@ impl LocalApp {
     /// What takes the keyboard from the page, the lowest first: the review, the windows that are used beside the note,
     /// and what comes over those too (the palette and the windows that ask for something).
     fn layers(&self) -> [bool; 3] {
-        [self.review.open, self.settings_open || self.about_open || self.help_open, self.palette.is_open() || self.asks_for_something()]
+        [self.review.open, self.window_beside(), self.palette.is_open() || self.asks_for_something()]
     }
 
     /// Whether `id` was drawn by the page or the top bar, and not by a window, a menu or the palette.
