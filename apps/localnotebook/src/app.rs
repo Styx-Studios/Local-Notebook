@@ -2344,7 +2344,6 @@ impl LocalApp {
             && watcher.poll()
         {
             self.fs_change = Some(std::time::Instant::now());
-            wake = true;
         }
         if crate::watcher::Watcher::settled(self.fs_change) {
             let changed = self.watcher.as_mut().map(crate::watcher::Watcher::take).unwrap_or_default();
@@ -2353,6 +2352,12 @@ impl LocalApp {
                 self.react_to_disk(&changed);
                 wake = true;
             }
+        }
+        if let Some(at) = self.fs_change {
+            // The frame that acts on it, not one now, which would have nothing to do. A little later than the pause:
+            // egui draws a bit before it is asked to.
+            let pause = crate::watcher::SETTLE.saturating_sub(at.elapsed());
+            ctx.request_repaint_after(pause + std::time::Duration::from_millis(50));
         }
         self.watch_the_tab(ctx, covered);
         if self.palette.is_open() && !self.under_a_modal(ctx) {

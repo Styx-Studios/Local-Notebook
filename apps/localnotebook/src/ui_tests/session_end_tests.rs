@@ -99,14 +99,14 @@ fn the_end_of_the_session_keeps_both_texts_of_a_conflict() {
     assert_eq!(read(&vault.0.join(&kept[0])), "# Nota\nmeu");
 
     app(&mut harness).before_the_session_ends(Cancelled);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("Your text was saved in a conflict copy"));
     assert!(harness.query_all_by_label_contains(&kept[0]).next().is_some(), "the dialog names the copy");
     harness.get_by_label("OK").click();
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness), None);
     app(&mut harness).before_the_session_ends(Cancelled);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness), None, "said twice");
 }
 
@@ -121,7 +121,7 @@ fn the_end_of_the_session_writes_a_deleted_note_again() {
     app(&mut harness).before_the_session_ends(Ending);
     assert_eq!(read(&note), "# Nota\nmeu");
     app(&mut harness).before_the_session_ends(Cancelled);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The note was written again"));
 }
 
@@ -139,7 +139,7 @@ fn a_note_the_end_of_the_session_could_not_write_is_told_when_the_session_goes_o
         assert!(app(&mut harness).held.is_none(), "{phase:?} asked something");
     }
     app(&mut harness).before_the_session_ends(Cancelled);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The note could not be saved"));
     harness.get_by_label("Copy the whole note");
     assert!(harness.query_by_label("Close without saving").is_none(), "nobody asked to close");
@@ -149,7 +149,7 @@ fn a_note_the_end_of_the_session_could_not_write_is_told_when_the_session_goes_o
     harness.get_by_label("Try again").click();
     harness.step();
     assert!(!window_commands(&harness).contains(&egui::ViewportCommand::Close), "the window closed");
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness), None);
     assert_eq!(read(&note), "# Nota\nmeu");
 }
@@ -168,7 +168,7 @@ fn what_worked_the_second_time_is_not_told() {
     app(&mut harness).before_the_session_ends(Ending);
     assert_eq!(read(&note), "# Nota\nmeu");
     app(&mut harness).before_the_session_ends(Cancelled);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness), None);
 }
 
@@ -181,7 +181,7 @@ fn the_end_of_the_session_writes_behind_a_held_dialog() {
     type_in(&mut harness, "meu");
     make_unwritable(&note);
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The note could not be saved"));
     std::fs::remove_dir(&note).expect("the cause goes away");
     std::fs::write(&note, "# Nota\n").expect("the note as it was");
@@ -246,7 +246,7 @@ fn a_close_that_would_lose_reviews_is_held() {
     assert!(!grade(&mut harness), "the schedule was written over a folder");
     request_close(&mut harness);
     assert!(window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "the close is held");
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The review schedule could not be saved"));
     harness.get_by_label_contains("your last reviews are not lost");
     assert!(harness.query_by_label("Copy the whole note").is_none(), "the note is fine");
@@ -269,10 +269,10 @@ fn giving_up_the_text_still_asks_about_the_reviews() {
     type_in(&mut harness, "meu");
     make_unwritable(&note);
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The note could not be saved"));
     harness.get_by_label("Close without saving").click();
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The review schedule could not be saved"));
     assert!(app(&mut harness).vault.buffer.ends_with("meu"));
     harness.get_by_label("Close without saving").click();
@@ -304,10 +304,10 @@ fn switching_vaults_does_not_lose_reviews() {
     grade(&mut harness);
     assert!(app(&mut harness).vault.open(other.0.clone()).is_err(), "an agent's open");
     app(&mut harness).open_vault_for_test(other.0.clone());
-    harness.run();
+    settle(&mut harness);
     assert_eq!(app(&mut harness).vault.root.as_deref(), Some(vault.0.as_path()));
     harness.get_by_label("Discard the reviews and open the vault").click();
-    harness.run();
+    settle(&mut harness);
     assert_eq!(app(&mut harness).vault.root.as_deref(), Some(other.0.as_path()));
     assert_eq!(dialog(&harness), None);
     assert_eq!(app(&mut harness).vault.srs_stats().total, 0, "the cards of the other vault");
@@ -324,7 +324,7 @@ fn a_switch_with_a_conflict_still_asks_about_the_reviews() {
     type_in(&mut harness, "meu");
     std::fs::write(vault.0.join("Nota.md"), CARD.replace("Resposta", "De fora")).expect("another program's");
     app(&mut harness).open_vault_for_test(other.0.clone());
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The review schedule could not be saved"));
     let said: Vec<String> = harness.query_all_by_label_contains("(conflict ").filter_map(|node| node.value()).collect();
     assert!(said.iter().any(|text| text.contains("review schedule")), "{said:?}");
@@ -332,7 +332,7 @@ fn a_switch_with_a_conflict_still_asks_about_the_reviews() {
 
     std::fs::remove_dir(&file).expect("the cause goes away");
     harness.get_by_label("Try again").click();
-    harness.run();
+    settle(&mut harness);
     assert_eq!(app(&mut harness).vault.root.as_deref(), Some(other.0.as_path()), "the switch did not go on");
     assert!(read(&file).contains("\"reps\": 1"));
 }
@@ -346,7 +346,7 @@ fn try_again_writes_the_reviews_once_the_schedule_can_be_read() {
     app(&mut harness).vault.reload().expect("reload");
     assert!(!grade(&mut harness));
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
     std::fs::remove_dir(&file).expect("the cause goes away");
     harness.get_by_label("Try again").click();
     harness.step();
@@ -368,19 +368,19 @@ fn an_agents_exit_tells_the_truth() {
     make_unwritable(&note);
     let error = exit(&mut harness).expect_err("the window stays");
     assert!(error.contains("did not close") && error.contains("could not save the note"), "{error}");
-    harness.run();
+    settle(&mut harness);
     assert_eq!(dialog(&harness).as_deref(), Some("The note could not be saved"));
     assert!(exit(&mut harness).is_err(), "the dialog is up");
     harness.key_press(egui::Key::Escape);
-    harness.run();
+    settle(&mut harness);
 
     std::fs::remove_dir(&note).expect("the cause goes away");
     std::fs::write(&note, "# de fora\n").expect("another program's");
     let error = exit(&mut harness).expect_err("the person has something to read");
     assert!(error.contains("conflict"), "{error}");
-    harness.run();
+    settle(&mut harness);
     harness.get_by_label("Stay open").click();
-    harness.run();
+    settle(&mut harness);
 
     exit(&mut harness).expect("nothing is in the way");
     harness.step();

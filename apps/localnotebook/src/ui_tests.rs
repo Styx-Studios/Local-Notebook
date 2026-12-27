@@ -2945,6 +2945,52 @@ fn quiet_shell_on(vault: &Scratch, note: &str, view: crate::vault_state::ViewMod
     harness
 }
 
+/// `run` for a test that changed files from outside: the system tells the window when it wants to, and each word of it may
+/// ask for a frame. Until nothing asks for one, with a deadline instead of a number of frames.
+fn settle(harness: &mut Shell) {
+    let since = std::time::Instant::now();
+    while let Err(error) = harness.try_run() {
+        assert!(since.elapsed() < std::time::Duration::from_secs(10), "{error}");
+    }
+}
+
+/// Draws until a label with `text` is there, and then until nothing asks for a frame.
+fn wait_for(harness: &mut Shell, text: &str) {
+    let since = std::time::Instant::now();
+    while harness.query_all_by_label_contains(text).next().is_none() {
+        assert!(since.elapsed() < std::time::Duration::from_secs(10), "{text:?} did not come up");
+        harness.step();
+    }
+    settle(harness);
+}
+
+/// A window draws only when something asks for it: the frame that hears of an outside change asks for the one that acts
+/// on it, when the folder is quiet, and not for one at once, which would have nothing to do.
+#[test]
+fn a_change_from_outside_shows_up_by_itself() {
+    let scratch = Scratch::new("outside-by-itself", &[("Nota.md", "# Nota\n")]);
+    let mut harness = quiet_shell_on(&scratch, "Nota.md", crate::vault_state::ViewMode::Edit);
+    let since = std::time::Instant::now();
+    let in_time = || assert!(since.elapsed() < std::time::Duration::from_secs(10), "the new note did not show up");
+    let asked = |harness: &Shell| harness.output().viewport_output.get(&egui::ViewportId::ROOT).expect("the window").repaint_delay;
+    std::fs::write(scratch.0.join("Nova.md"), "# Nova\n").expect("outside write");
+    // The mouse passes by, until the system has told of the note.
+    while asked(&harness) > crate::watcher::SETTLE * 2 {
+        in_time();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        harness.step();
+    }
+    assert_ne!(asked(&harness), std::time::Duration::ZERO, "a frame with nothing to do");
+    // From here on, only the frames that were asked for.
+    while harness.state().as_ref().is_some_and(|app| app.vault.files.iter().all(|note| note.name != "Nova")) {
+        in_time();
+        let delay = asked(&harness);
+        assert!(delay <= crate::watcher::SETTLE * 2, "nothing asks for the frame that reads the vault again");
+        std::thread::sleep(delay);
+        harness.step();
+    }
+}
+
 /// What the OS does when the user clicks the window's X (or Alt+F4, or the app's own Exit, which egui
 /// turns into the same event): the next frame sees a close request.
 fn request_close(harness: &mut Shell) {
@@ -3006,7 +3052,7 @@ fn a_close_that_cannot_save_is_held_and_offers_a_way_out() {
     request_close(&mut harness);
 
     assert!(window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "the close is held");
-    harness.run();
+    settle(&mut harness);
     let app = harness.state().as_ref().expect("built");
     assert!(app.vault.dirty && app.vault.buffer.ends_with("texto que não pode sumir"), "the text is still in the editor");
     assert_eq!(harness.get_by_role(egui::accesskit::Role::Dialog).accesskit_node().label().as_deref(), Some("The note could not be saved"));
@@ -3037,7 +3083,7 @@ fn close_without_saving_closes_and_leaves_the_note_alone() {
     std::fs::remove_file(&note).expect("remove");
     std::fs::create_dir(&note).expect("a folder where the note was");
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
 
     harness.get_by_label("Close without saving").click();
     harness.step();
@@ -3110,7 +3156,7 @@ fn a_close_that_wrote_a_conflict_copy_says_where_the_text_went() {
     request_close(&mut harness);
 
     assert!(window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "the close stops to tell");
-    harness.run();
+    settle(&mut harness);
     let notice = harness.get_by_label_contains(", beside it.");
     let text = notice.accesskit_node().label().or_else(|| notice.accesskit_node().value()).unwrap_or_default();
     assert!(text.contains("Nota (conflict "), "the notice names the copy: {text}");
@@ -3138,7 +3184,7 @@ fn a_close_that_wrote_a_deleted_note_back_says_so() {
     request_close(&mut harness);
 
     assert!(window_commands(&harness).contains(&egui::ViewportCommand::CancelClose), "the close stops to tell");
-    harness.run();
+    settle(&mut harness);
     harness.get_by_label_contains("Your text was written again");
     assert_eq!(std::fs::read_to_string(&note).expect("written back"), "# Nota\n\nmeu texto");
 }
@@ -3220,14 +3266,14 @@ fn the_held_dialog_takes_the_keyboard_from_the_note() {
     std::fs::remove_file(&note).expect("remove");
     std::fs::create_dir(&note).expect("a folder where the note was");
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
     let buffer = harness.state().as_ref().expect("built").vault.buffer.clone();
 
     assert!(harness.get_by_label("Try again").is_focused(), "the safe button has the focus");
     let mut reached = Vec::new();
     for _ in 0..4 {
         harness.key_press(egui::Key::Tab);
-        harness.run();
+        settle(&mut harness);
         let focused: Vec<String> = harness
             .root()
             .children_recursive()
@@ -3245,16 +3291,16 @@ fn the_held_dialog_takes_the_keyboard_from_the_note() {
     // Focus back on "Copy the whole note" and Enter runs it.
     while !harness.get_by_label("Copy the whole note").is_focused() {
         harness.key_press(egui::Key::Tab);
-        harness.run();
+        settle(&mut harness);
     }
     harness.key_press(egui::Key::Enter);
-    harness.run();
+    settle(&mut harness);
     let app = harness.state().as_ref().expect("built");
     assert_eq!(app.vault.message.as_deref(), Some("the whole note was copied to the clipboard"));
     assert_eq!(app.vault.buffer, buffer, "Enter reached the note");
 
     harness.key_press(egui::Key::Escape);
-    harness.run();
+    settle(&mut harness);
     assert!(harness.query_by_label("Try again").is_none(), "Esc dismissed the dialog");
     assert_eq!(harness.state().as_ref().expect("built").vault.buffer, buffer);
 }
@@ -3272,7 +3318,7 @@ fn enter_on_the_conflict_notice_closes_without_touching_the_other_programs_text(
     harness.run();
     std::fs::write(&note, "# Nota\n\ndo celular").expect("outside edit");
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
 
     assert!(harness.get_by_label("Close").is_focused(), "Close has the focus");
     let commands = press_for_commands(&mut harness, egui::Key::Enter);
@@ -3299,7 +3345,7 @@ fn a_key_in_the_frame_of_a_held_conflict_reaches_neither_note() {
     harness.input_mut().events.push(egui::Event::Text("XYZ".to_string()));
     harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
     harness.step();
-    harness.run();
+    settle(&mut harness);
 
     assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\ndo celular", "the other program's note changed");
     let copies: Vec<PathBuf> = std::fs::read_dir(&scratch.0)
@@ -3355,9 +3401,9 @@ fn discard_and_open_switches_the_vault_and_writes_nothing() {
     if let Some(app) = harness.state_mut().as_mut() {
         app.open_vault_for_test(second.0.clone());
     }
-    harness.run();
+    settle(&mut harness);
     harness.get_by_label("Discard the changes and open the vault").click();
-    harness.run();
+    settle(&mut harness);
 
     let app = harness.state().as_ref().expect("built");
     assert_eq!(app.vault.root.as_deref(), Some(second.0.as_path()));
@@ -3408,15 +3454,14 @@ fn try_again_that_moves_the_text_leads_to_the_notice() {
         std::fs::remove_file(&note).expect("remove");
         std::fs::create_dir(&note).expect("a folder where the note was");
         request_close(&mut harness);
-        harness.run();
+        settle(&mut harness);
 
         std::fs::remove_dir(&note).expect("remove the folder");
         if let Some(text) = outside {
             std::fs::write(&note, text).expect("outside write");
         }
         harness.get_by_label("Try again").click();
-        harness.run();
-        harness.get_by_label_contains(expected);
+        wait_for(&mut harness, expected);
         assert!(!window_commands(&harness).contains(&egui::ViewportCommand::Close), "{tag}: it closed before telling");
     }
 }
@@ -3433,7 +3478,7 @@ fn the_notice_of_a_note_written_back_has_a_title_that_says_so() {
     harness.step();
     std::fs::remove_file(scratch.0.join("Nota.md")).expect("outside delete");
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
     assert_eq!(harness.get_by_role(egui::accesskit::Role::Dialog).accesskit_node().label().as_deref(), Some("The note was written again"));
     assert!(harness.query_by_label("Your text was saved elsewhere").is_none());
 }
@@ -3454,14 +3499,14 @@ fn switching_vaults_after_a_conflict_says_where_the_text_stayed() {
     if let Some(app) = harness.state_mut().as_mut() {
         app.open_vault_for_test(second.0.clone());
     }
-    harness.run();
+    settle(&mut harness);
 
     assert_eq!(harness.state().as_ref().expect("built").vault.root.as_deref(), Some(second.0.as_path()));
     let notice = harness.get_by_label_contains(", beside it.");
     let text = notice.accesskit_node().label().or_else(|| notice.accesskit_node().value()).unwrap_or_default();
     assert!(text.contains("Nota (conflict ") && text.contains(&first.0.display().to_string()), "{text}");
     harness.get_by_label("OK").click();
-    harness.run();
+    settle(&mut harness);
     assert!(harness.query_by_label("OK").is_none());
 }
 
@@ -3516,7 +3561,7 @@ fn opening_a_vault_while_the_note_cannot_be_saved_offers_the_same_ways_out() {
     if let Some(app) = harness.state_mut().as_mut() {
         app.open_vault_for_test(second.0.clone());
     }
-    harness.run();
+    settle(&mut harness);
 
     let app = harness.state().as_ref().expect("built");
     assert_eq!(app.vault.root.as_deref(), Some(first.0.as_path()), "the vault was not switched");
@@ -3528,7 +3573,7 @@ fn opening_a_vault_while_the_note_cannot_be_saved_offers_the_same_ways_out() {
     std::fs::remove_dir(&note).expect("remove the folder");
     std::fs::write(&note, "# Nota\n").expect("the note as it was");
     harness.get_by_label("Try again").click();
-    harness.run();
+    settle(&mut harness);
     assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\nnão pode sumir");
     assert_eq!(harness.state().as_ref().expect("built").vault.root.as_deref(), Some(second.0.as_path()), "then the vault opens");
 }
@@ -3597,10 +3642,20 @@ fn a_task_ticked_in_the_reading_view_is_saved_without_more_input() {
     std::thread::sleep(crate::vault_state::AUTOSAVE_AFTER + std::time::Duration::from_millis(50));
     harness.step();
     assert_eq!(std::fs::read_to_string(scratch.0.join("Hoje.md")).expect("read"), "# Hoje\n\n- [x] aspirar\n");
-    // The write wakes one frame to show "saved"; after it the window rests.
-    harness.run();
-    let idle = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-    assert!(idle > std::time::Duration::from_secs(5), "nothing pending, and the window still asks for frames: {idle:?}");
+    // The write wakes one frame to show "saved", and the system's word of it asks for one more; after them the window rests.
+    settle(&mut harness);
+    let since = std::time::Instant::now();
+    loop {
+        let idle = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        if idle > std::time::Duration::from_secs(5) {
+            break;
+        }
+        assert!(since.elapsed() < std::time::Duration::from_secs(5), "nothing pending, and the window still asks for frames: {idle:?}");
+        std::thread::sleep(idle);
+        harness.step();
+    }
+    let message = harness.state().as_ref().expect("built").vault.message.clone().unwrap_or_default();
+    assert!(!message.contains("changed on disk"), "its own write was taken for another program's: {message}");
 }
 
 /// Long matching lines are cut inside the search panel: the box, the note's name and its count stay
@@ -3693,7 +3748,7 @@ fn the_palette_does_not_take_the_held_dialogs_enter() {
     harness.run();
     make_unwritable(&note);
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
     assert!(harness.get_by_label("Try again").is_focused());
 
     std::fs::remove_dir(&note).expect("the cause goes away");
@@ -3781,19 +3836,19 @@ fn the_autosave_waits_behind_the_held_dialog() {
     harness.step();
     make_unwritable(&note);
     request_close(&mut harness);
-    harness.run();
+    settle(&mut harness);
     std::fs::remove_dir(&note).expect("the cause goes away");
     std::fs::write(&note, "# Nota\n\ndo celular").expect("outside edit");
 
     std::thread::sleep(crate::vault_state::AUTOSAVE_AFTER + std::time::Duration::from_millis(50));
     harness.step();
-    harness.run();
+    settle(&mut harness);
     let app = harness.state().as_ref().expect("built");
     assert!(app.vault.dirty && app.vault.buffer.ends_with("meu texto"), "the autosave ran behind the dialog: {:?}", app.vault.buffer);
     assert_eq!(std::fs::read_to_string(&note).expect("read"), "# Nota\n\ndo celular");
 
     harness.get_by_label("Try again").click();
-    harness.run();
+    settle(&mut harness);
     harness.get_by_label_contains(", beside it.");
 }
 
@@ -3813,7 +3868,7 @@ fn a_vault_that_does_not_open_after_a_conflict_still_says_where_the_text_went() 
         // A file is no vault: reading it as a folder fails.
         app.open_vault_for_test(first.0.join("Outra.md"));
     }
-    harness.run();
+    settle(&mut harness);
     let message = harness.state().as_ref().expect("built").vault.message.clone().unwrap_or_default();
     assert!(message.contains("could not open the vault"), "{message}");
     let notice = harness.get_by_label_contains(", beside it.");

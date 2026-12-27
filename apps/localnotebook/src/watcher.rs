@@ -8,6 +8,7 @@
 //!   names are dropped here, and the note that was just written is filtered by the caller.
 //! - **The state folder is not a note.** `.openobsidian/srs.json` changes on every review; a review
 //!   session must not reload the vault.
+//! - **Reading is not a change.** Linux reports each file that is opened, also by this window.
 //! - **A burst is one change.** Editors and sync clients write in flurries; the events are collected
 //!   and only a quiet moment counts as a change ([`Watcher::settled`]).
 //!
@@ -18,7 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::event::{AccessKind, AccessMode};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 /// How long the folder has to stay quiet before a change is acted on.
 pub const SETTLE: Duration = Duration::from_millis(300);
@@ -53,6 +55,9 @@ impl Watcher {
         let mut saw_something = false;
         while let Ok(event) = self.events.try_recv() {
             let Ok(event) = event else { continue };
+            if only_read(event.kind) {
+                continue;
+            }
             for path in event.paths {
                 if is_noise(&path) {
                     continue;
@@ -75,6 +80,12 @@ impl Watcher {
     pub fn settled(since: Option<Instant>) -> bool {
         since.is_some_and(|at| at.elapsed() >= SETTLE)
     }
+}
+
+/// Whether somebody only opened or read the file. inotify tells of that too, and reading the vault again opens every
+/// note: each reload would be the cause of the next one. (Who closes a file after writing did change it.)
+fn only_read(kind: EventKind) -> bool {
+    matches!(kind, EventKind::Access(access) if access != AccessKind::Close(AccessMode::Write))
 }
 
 /// Files that never mean "a note changed": the atomic write's temp file, the state folder, and
@@ -139,6 +150,41 @@ mod tests {
         assert!(is_note_path(Path::new("/v/Nota.MD")));
         assert!(!is_note_path(Path::new("/v/foto.png")));
         assert!(!is_note_path(Path::new("/v/.oculta.md")));
+    }
+
+    /// inotify tells of every file that is opened, and the reload that follows a change opens all of them.
+    #[test]
+    fn who_only_reads_a_note_changes_nothing() {
+        use notify::event::{DataChange, ModifyKind};
+
+        let (sender, events) = channel();
+        let mut watcher = Watcher { _watcher: notify::recommended_watcher(|_| {}).expect("a watcher"), events, changed: Vec::new() };
+        let mut saw = |kind| {
+            sender.send(Ok(Event::new(kind).add_path(PathBuf::from("/v/Nota.md")))).expect("it listens");
+            (watcher.poll(), watcher.take().len())
+        };
+        assert_eq!(saw(EventKind::Access(AccessKind::Open(AccessMode::Any))), (false, 0));
+        assert_eq!(saw(EventKind::Access(AccessKind::Read)), (false, 0));
+        assert_eq!(saw(EventKind::Access(AccessKind::Close(AccessMode::Read))), (false, 0));
+        assert_eq!(saw(EventKind::Access(AccessKind::Close(AccessMode::Write))), (true, 1), "whoever wrote closed it");
+        assert_eq!(saw(EventKind::Modify(ModifyKind::Data(DataChange::Any))), (true, 1));
+    }
+
+    /// The same with the real one of this system.
+    #[test]
+    fn a_note_that_was_read_is_not_among_the_changed() {
+        let root = crate::scratch::folder("watch-read");
+        std::fs::write(root.join("Lida.md"), "# Lida\n").expect("note");
+        let mut watcher = Watcher::start(&root).expect("a watch");
+        assert_eq!(std::fs::read_to_string(root.join("Lida.md")).expect("read"), "# Lida\n");
+        std::fs::write(root.join("Escrita.md"), "# Escrita\n").expect("note");
+        let since = Instant::now();
+        while !watcher.changed.iter().any(|path| path.ends_with("Escrita.md")) {
+            assert!(since.elapsed() < Duration::from_secs(10), "the write was not seen");
+            std::thread::sleep(Duration::from_millis(5));
+            watcher.poll();
+        }
+        assert!(!watcher.changed.iter().any(|path| path.ends_with("Lida.md")), "{:?}", watcher.changed);
     }
 
     #[test]
