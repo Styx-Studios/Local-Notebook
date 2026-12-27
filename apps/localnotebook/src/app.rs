@@ -165,6 +165,8 @@ pub struct LocalApp {
     under: [Option<Option<egui::Id>>; 3],
     /// What of the page has the keyboard, or had it until the click that is being made.
     page_focus: Option<egui::Id>,
+    /// A `Tab` pressed in what is in front, for the frame of the key and the next one (egui moves the keyboard in either).
+    tab: Option<Tab>,
 }
 
 impl LocalApp {
@@ -376,6 +378,7 @@ impl LocalApp {
             egui: ctx.clone(),
             under: [None; 3],
             page_focus: None,
+            tab: None,
         }
     }
 
@@ -1962,6 +1965,14 @@ impl eframe::App for LocalApp {
     }
 }
 
+/// See [`LocalApp::tab`].
+#[derive(Debug, Clone, Copy)]
+struct Tab {
+    backwards: bool,
+    /// The frame after the key's.
+    late: bool,
+}
+
 impl LocalApp {
     /// Whether the update card or the held dialog is over everything.
     fn under_a_modal(&self, ctx: &egui::Context) -> bool {
@@ -2067,6 +2078,50 @@ impl LocalApp {
         } else if back.is_some() && (on_the_page.is_none() || by_its_button) {
             self.refocus = back;
         }
+    }
+
+    /// Notes a `Tab` that is of the window in front, or of the palette: not the one of who is on the page beside it.
+    fn watch_the_tab(&mut self, ctx: &egui::Context, covered: bool) {
+        let pressed = ctx.input(|input| {
+            let alone = !input.modifiers.command && !input.modifiers.alt;
+            (alone && input.key_pressed(egui::Key::Tab)).then_some(input.modifiers.shift)
+        });
+        let on_the_page = || ctx.memory(|memory| memory.focused()).is_some_and(|id| Self::on_the_page(ctx, id));
+        if let Some(backwards) = pressed
+            && (covered || self.palette.is_open())
+            && !self.under_a_modal(ctx)
+            && !on_the_page()
+        {
+            self.tab = Some(Tab { backwards, late: false });
+        }
+    }
+
+    /// `Tab` goes around in what is in front: egui goes on to the page behind it after the last control, and starts
+    /// there when nothing has the keyboard. Called after the windows, whose controls it reads.
+    fn keep_the_tab_in_front(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tab.take() else { return };
+        let Some(behind) = ctx.memory(|memory| memory.focused()).filter(|&id| Self::on_the_page(ctx, id)) else {
+            if !tab.late {
+                self.tab = Some(Tab { late: true, ..tab });
+                ctx.request_repaint();
+            }
+            return;
+        };
+        let order = if self.palette.is_open() { egui::Order::Foreground } else { egui::Order::Middle };
+        let layers: Vec<egui::LayerId> = ctx.memory(|memory| memory.layer_ids().filter(|layer| layer.order == order).collect());
+        // The topmost one that was drawn now: egui remembers the place of a closed window too.
+        let control = ctx.viewport(|view| {
+            layers.iter().rev().find_map(|&layer| {
+                let mut controls = view.this_pass.widgets.get_layer(layer).filter(|widget| widget.enabled && widget.sense.is_focusable());
+                let control = if tab.backwards { controls.last() } else { controls.next() };
+                control.map(|widget| widget.id)
+            })
+        });
+        ctx.memory_mut(|memory| match control {
+            Some(id) => memory.request_focus(id),
+            None => memory.surrender_focus(behind),
+        });
+        ctx.request_repaint();
     }
 
     /// `Esc` closes the window in front, as the Help says: a dialog that asks for something, then the Settings, the
@@ -2193,6 +2248,7 @@ impl LocalApp {
                 wake = true;
             }
         }
+        self.watch_the_tab(ctx, covered);
         if self.palette.is_open() && !self.under_a_modal(ctx) {
             // Its own key closes it, also beside the Help.
             if craft_palette::Palette::shortcut_pressed(ctx) {
@@ -2369,6 +2425,7 @@ impl LocalApp {
         self.calendar(ui);
         self.help(ui);
         self.palette(ui.ctx());
+        self.keep_the_tab_in_front(ui.ctx());
 
         // The update prompt and its progress, drawn last so it sits above the window's content.
         self.update_step(ui.ctx(), Updater::show_if);

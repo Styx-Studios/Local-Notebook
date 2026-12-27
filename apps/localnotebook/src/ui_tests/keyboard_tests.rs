@@ -250,3 +250,62 @@ fn the_note_has_the_keyboard_after_a_dialog_that_closed_the_palette() {
     text(&mut harness, "Q");
     assert!(app(&mut harness).vault.buffer.contains("tarefaQ"));
 }
+
+/// `Tab` and `Shift+Tab` go around in what is in front: never to the menus and the note behind it.
+#[test]
+fn tab_stays_in_what_is_in_front() {
+    let fronts = [
+        WindowForTest::Settings,
+        WindowForTest::About,
+        WindowForTest::Help,
+        WindowForTest::NewNote,
+        WindowForTest::Rename,
+        WindowForTest::AiConnection,
+        WindowForTest::Flashcards,
+        WindowForTest::Palette,
+    ];
+    for front in fronts {
+        for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+            let vault = vault("keyboard-tab");
+            let mut harness = writing(&vault);
+            app(&mut harness).open_window_for_test(front);
+            harness.run_steps(4);
+            let mut visited: Vec<egui::Id> = Vec::new();
+            // More than any of them has (the palette lists every command).
+            for _ in 0..70 {
+                press(&mut harness, modifiers, Key::Tab);
+                let id = harness.ctx.memory(|memory| memory.focused()).unwrap_or_else(|| panic!("nothing has the keyboard in {front:?}"));
+                assert!(!behind(&harness, id), "{modifiers:?} Tab went behind {front:?} after {} controls", visited.len());
+                if visited.first() == Some(&id) {
+                    break;
+                }
+                assert!(!visited.contains(&id), "Tab goes around in a part of {front:?}");
+                visited.push(id);
+            }
+            assert!(!visited.is_empty() && visited.len() < 70, "{front:?}: {} controls", visited.len());
+        }
+    }
+}
+
+/// Whether a control is of the page or the top bar.
+fn behind(harness: &Shell, id: egui::Id) -> bool {
+    harness.ctx.viewport(|view| view.prev_pass.widgets.get(id).is_some_and(|widget| widget.layer_id == egui::LayerId::background()))
+}
+
+/// Who is on the page beside the Help goes on there with `Tab`.
+#[test]
+fn tab_on_the_page_beside_the_help_stays_on_the_page() {
+    let vault = vault("keyboard-tab-beside");
+    let mut harness = writing(&vault);
+    app(&mut harness).vault.search.open = true;
+    app(&mut harness).open_window_for_test(WindowForTest::Help);
+    harness.run_steps(4);
+    let search = harness.query_all_by_role(Role::TextInput).last().expect("the search field");
+    search.focus();
+    harness.run_steps(2);
+    let before = harness.ctx.memory(|memory| memory.focused()).expect("the search field has the keyboard");
+    assert!(behind(&harness, before));
+    press(&mut harness, Modifiers::NONE, Key::Tab);
+    let after = harness.ctx.memory(|memory| memory.focused()).expect("the next control");
+    assert!(after != before && behind(&harness, after));
+}

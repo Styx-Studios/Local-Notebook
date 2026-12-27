@@ -146,7 +146,8 @@ an egui interface.
 `Tab` and `Shift+Tab` walk every control of each screen and dialog, and `Space` or `Enter` activates the focused
 one; a test walks them on every change, so a control that Tab cannot reach fails the build. The one exception is
 the note's source editor, where `Tab` and `Shift+Tab` indent the lines: press `Esc` to leave it, and `Tab` goes on
-from there. `Esc` closes the dialog or the window in front. Controls announce a name and a role to screen readers through AccessKit (UI Automation on Windows,
+from there. While a dialog, a window like Settings or the command palette is in front, `Tab` goes around in it; `Esc`
+closes it and gives the keyboard back to the note. Controls announce a name and a role to screen readers through AccessKit (UI Automation on Windows,
 AT-SPI on Linux). We have not yet run the app end to end with NVDA, Narrator or Orca: if something reads wrong or
 cannot be reached, please open an issue.
 

@@ -2757,6 +2757,20 @@ fn is_source_editor_trap(finding: &craft_a11y::Finding) -> bool {
     matches!(finding.problem, craft_a11y::Problem::Trap { .. }) && finding.name == "Note source"
 }
 
+/// A control of the page behind a window or the palette: `Tab` goes around in what is in front, and leaves these alone
+/// until it closes. A control of the window itself is never one of them.
+fn is_behind_the_front(harness: &mut Shell, finding: &craft_a11y::Finding) -> bool {
+    let front = harness.state_mut().as_mut().is_some_and(|app| app.something_is_up_for_test());
+    let at = |page: bool| {
+        harness.ctx.viewport(|view| {
+            view.prev_pass.widgets.layers().filter(|(layer, _)| (**layer == egui::LayerId::background()) == page).any(|(_, widgets)| {
+                widgets.iter().any(|widget| widget.sense.is_focusable() && widget.rect.center().distance(finding.rect.center()) < 1.0)
+            })
+        })
+    };
+    front && finding.problem == craft_a11y::Problem::NotReached && at(true) && !at(false)
+}
+
 #[test]
 fn tab_reaches_every_control() {
     use crate::app::{LocalApp, WindowForTest};
@@ -2849,8 +2863,10 @@ fn tab_reaches_every_control() {
             setup(app, &scratch.0);
         }
         harness.run_steps(4);
-        for finding in craft_a11y::not_reached_by_tab(&mut harness, &reach_options(name)).into_iter().filter(|f| !is_source_editor_trap(f)) {
-            problems.push(format!("{name}: {finding}"));
+        for finding in craft_a11y::not_reached_by_tab(&mut harness, &reach_options(name)) {
+            if !is_source_editor_trap(&finding) && !is_behind_the_front(&mut harness, &finding) {
+                problems.push(format!("{name}: {finding}"));
+            }
         }
     }
 
